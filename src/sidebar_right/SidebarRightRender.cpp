@@ -1310,7 +1310,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             }
           }
           bool multi = (gl.g.items.size() > 1);
-          Color cardSurface = ap.colors.colSurfaceContainer;
+          Color cardSurface = ap.colors.colLayer1;
           Color cardBg = hasCrit ? Color::mix(ap.colors.colErrorContainer,
                                               cardSurface, 0.35)
                                  : cardSurface;

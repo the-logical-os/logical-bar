@@ -1058,7 +1058,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
     constexpr double kCardGap = 8.0;
     constexpr double kSectionGap = 10.0;
     constexpr double kSilentHdrH = 24.0;
-    constexpr double kCardPad = 14.0;
+    constexpr double kCardPad = 10.0;
     constexpr double kIconSz = 36.0;
     constexpr double kIconGap = 12.0;
     constexpr double kTxOff = kCardPad + kIconSz + kIconGap; // 62.0
@@ -1112,7 +1112,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
         size_t nItems = gl.g.items.size();
         if (multi) {
           gl.colHdrH = 22.0;
-          gl.expHdrH = 44.0;
+          gl.expHdrH = 49.0;
           gl.headerH =
               gl.colHdrH * (1.0 - gl.expFrac) + gl.expHdrH * gl.expFrac;
           gl.bodyTopGap = 6.0 * (1.0 - gl.expFrac) + 2.0 * gl.expFrac;
@@ -1297,7 +1297,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             }
           }
           bool multi = (gl.g.items.size() > 1);
-          Color cardSurface = ap.m3.m3surfaceContainerHigh;
+          Color cardSurface =
+              Color::mix(ap.m3.m3surfaceContainerHigh, ap.colors.colLayer2, 0.5);
           Color cardBg = hasCrit ? Color::mix(ap.colors.colErrorContainer,
                                               cardSurface, 0.35)
                                  : cardSurface;
@@ -1631,22 +1632,22 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                   curY += il.shownBodyH;
                 }
 
-                // Clean M3 text action buttons (always shown when item expanded: actions or Copy/Dismiss)
+                // Clean flat primary text action buttons (sharp rect hover/press, zero pill radius)
                 if (il.actionRowH > 16.0) {
-                  double actH = std::max(24.0, il.actionRowH - 4.0);
-                  double actY = curY + 4.0;
+                  double actH = std::max(22.0, il.actionRowH - 6.0);
+                  double actY = curY + 5.0;
                   double actOp =
                       eOp * std::clamp((il.actionRowH - 16.0) / 14.0, 0.0, 1.0);
-                  double ax = rowTx - 6.0;
+                  double actFontPx = kMetaPx + 1.5;
+                  double ax = rowTx;
                   auto drawTextBtn = [&](const std::string &lbl,
                                          SrHitKind kind,
                                          const std::string &data, int aid,
                                          const Color &fg) {
                     double tw = ui::measureUiText(cr, lbl, ap.fontFamily.main,
-                                                  kMetaPx, 600)
-                                    .x +
-                                16.0;
-                    double maxAW = std::max(36.0, (rowTx + textColW) - ax);
+                                                  actFontPx, 600)
+                                    .x;
+                    double maxAW = std::max(24.0, (rowTx + textColW) - ax);
                     Rect aR{ax, actY, std::min(tw, maxAW), actH};
                     double aH = vs.hoverAnims.hover(aid);
                     double aP = vs.hoverAnims.press(aid);
@@ -1654,21 +1655,20 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                       Color aBg = stateBg(Color{0, 0, 0, 0},
                                           ap.colors.colLayer2Hover,
                                           ap.colors.colLayer2Active, aH, aP);
-                      lui::drawRoundedRect(cr, aR.x, aR.y, aR.w, aR.h,
-                                           actH * 0.5,
+                      lui::drawRoundedRect(cr, aR.x, aR.y, aR.w, aR.h, 0.0,
                                            aBg.withAlpha(aBg.a * actOp));
                     }
                     ui::UiTextOptions ao;
                     ao.family = ap.fontFamily.main;
-                    ao.sizePx = kMetaPx;
+                    ao.sizePx = actFontPx;
                     ao.weight = 600;
-                    ao.align = ui::Align::Center;
+                    ao.align = ui::Align::Left;
                     ao.alpha = actOp;
                     ui::drawUiText(cr, lbl, fg, aR, ao);
                     if (gl.expFrac > 0.35 && il.itemExpFrac > 0.35) {
                       pushCardHit(kind, aR, n.id, data, aid);
                     }
-                    ax += aR.w + 4.0;
+                    ax += aR.w + 14.0;
                   };
                   for (const auto *act : il.realActions) {
                     int aAid = kAnimNotifActionBase + (actionBtnSlot++ % 200);
@@ -1684,11 +1684,10 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                   }
                   drawTextBtn(copied ? "Copied" : "Copy", SrHitKind::NotifCopy,
                               n.body.empty() ? n.summary : n.body, cpAid,
-                              copied ? ap.colors.colPrimary
-                                     : ap.colors.colOnLayer2);
+                              ap.colors.colPrimary);
                   int disAid = kAnimNotifCloseBase + (actionBtnSlot++ % 28);
                   drawTextBtn("Dismiss", SrHitKind::NotifClose, "", disAid,
-                              ap.colors.colSubtext);
+                              ap.colors.colPrimary);
                 }
 
                 // Top-row close and optional per-item chevron hits sit above the row hit

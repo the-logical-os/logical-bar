@@ -1159,7 +1159,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                             il.fullBodyH * il.itemExpFrac;
             il.actionRowH =
                 (!il.realActions.empty()) ? (32.0 * il.itemExpFrac) : 0.0;
-            double metaShiftH = 18.0 * il.itemExpFrac;
+            double metaShiftH = 24.0 * il.itemExpFrac;
             double contentH =
                 metaShiftH + 20.0 +
                 (il.shownBodyH > 0.0 ? (4.0 + il.shownBodyH) : 0.0) +
@@ -1585,7 +1585,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                                  il.itemExpFrac * kPi);
                 }
 
-                // Top row text: collapsed `title • time`; expanded moves `time` to top metadata line and `title` below
+                // Smoothly animated metadata shift driven by il.itemExpFrac (0.0 -> 1.0)
                 std::string itemTime =
                     (n.timeMs > 0)
                         ? friendlyNotifTimeString(n.timeMs, nowUnixMs)
@@ -1593,64 +1593,55 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                 std::string dotItemTime =
                     itemTime.empty() ? "" : (" • " + itemTime);
                 double maxSubW = std::max(30.0, (closeR.x - 6.0) - rowTx);
-                double curY = rowTopY;
+                double metaShift = 24.0 * il.itemExpFrac;
+                double itTimeW =
+                    dotItemTime.empty()
+                        ? 0.0
+                        : ui::measureUiText(cr, dotItemTime, ap.fontFamily.main,
+                                            kMetaPx, 400)
+                                  .x +
+                              2.0;
+                double colSumAvail = std::max(16.0, maxSubW - itTimeW);
+                double colSumW =
+                    std::min(colSumAvail, ui::measureUiText(cr, n.summary,
+                                                            ap.fontFamily.main,
+                                                            kTitlePx, 600)
+                                                  .x +
+                                              2.0);
+                double titleW = colSumW * (1.0 - il.itemExpFrac) +
+                                textColW * il.itemExpFrac;
+                double titleY = rowTopY + metaShift;
 
-                if (il.itemExpFrac < 0.5) {
-                  double colTOp = eOp * (1.0 - il.itemExpFrac * 2.0);
-                  double itTimeW =
-                      dotItemTime.empty()
-                          ? 0.0
-                          : ui::measureUiText(cr, dotItemTime,
-                                              ap.fontFamily.main, kMetaPx, 400)
-                                    .x +
-                                2.0;
-                  double sumAvail = std::max(16.0, maxSubW - itTimeW);
-                  double sumW =
-                      std::min(sumAvail, ui::measureUiText(cr, n.summary,
-                                                           ap.fontFamily.main,
-                                                           kTitlePx, 600)
-                                                 .x +
-                                             2.0);
-                  ui::UiTextOptions so;
-                  so.family = ap.fontFamily.main;
-                  so.sizePx = kTitlePx;
-                  so.weight = 600;
-                  so.alpha = colTOp;
-                  ui::drawUiText(cr, n.summary, ap.colors.colOnLayer2,
-                                 Rect{rowTx, rowTopY, sumW, 20.0}, so);
-                  if (!dotItemTime.empty()) {
-                    ui::UiTextOptions to;
-                    to.family = ap.fontFamily.main;
-                    to.sizePx = kMetaPx;
-                    to.weight = 400;
-                    to.alpha = colTOp;
-                    ui::drawUiText(cr, dotItemTime, ap.colors.colSubtext,
-                                   Rect{rowTx + sumW, rowTopY, itTimeW, 20.0},
-                                   to);
-                  }
-                } else {
-                  double expTOp = eOp * ((il.itemExpFrac - 0.5) * 2.0);
-                  std::string metaLine = itemTime.empty() ? gl.g.appName : itemTime;
+                ui::UiTextOptions so;
+                so.family = ap.fontFamily.main;
+                so.sizePx = kTitlePx;
+                so.weight = 600;
+                so.alpha = eOp;
+                ui::drawUiText(cr, n.summary, ap.colors.colOnLayer2,
+                               Rect{rowTx, titleY, titleW, 20.0}, so);
+
+                std::string timeLabel =
+                    (il.itemExpFrac < 0.5)
+                        ? dotItemTime
+                        : (itemTime.empty() ? gl.g.appName : itemTime);
+                if (!timeLabel.empty()) {
+                  double timeX = (rowTx + colSumW) * (1.0 - il.itemExpFrac) +
+                                 rowTx * il.itemExpFrac;
+                  double timeBoxW = itTimeW * (1.0 - il.itemExpFrac) +
+                                    maxSubW * il.itemExpFrac;
                   ui::UiTextOptions to;
                   to.family = ap.fontFamily.main;
                   to.sizePx = kMetaPx;
                   to.weight = 400;
-                  to.alpha = expTOp;
-                  ui::drawUiText(cr, metaLine, ap.colors.colSubtext,
-                                 Rect{rowTx, rowTopY, maxSubW, 18.0}, to);
-                  ui::UiTextOptions so;
-                  so.family = ap.fontFamily.main;
-                  so.sizePx = kTitlePx;
-                  so.weight = 600;
-                  so.alpha = expTOp;
-                  ui::drawUiText(cr, n.summary, ap.colors.colOnLayer2,
-                                 Rect{rowTx, rowTopY + 18.0 * il.itemExpFrac,
-                                      textColW, 20.0},
-                                 so);
+                  to.alpha = eOp;
+                  ui::drawUiText(cr, timeLabel, ap.colors.colSubtext,
+                                 Rect{timeX, rowTopY,
+                                      std::max(16.0, timeBoxW), 18.0},
+                                 to);
                 }
 
                 // Wrapped body
-                curY = rowTopY + 18.0 * il.itemExpFrac + 20.0;
+                double curY = rowTopY + metaShift + 20.0;
                 if (il.shownBodyH > 0.0 && !n.body.empty()) {
                   curY += 3.0;
                   ui::UiTextOptions bo;

@@ -1053,8 +1053,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
     };
 
     constexpr double kMetaPx = 12.0;
-    constexpr double kTitlePx = 14.0;
-    constexpr double kBodyPx = 13.0;
+    constexpr double kTitlePx = 13.5;
+    constexpr double kBodyPx = 13.2;
     constexpr double kCardGap = 6.0;
     constexpr double kSectionGap = 10.0;
     constexpr double kSilentHdrH = 24.0;
@@ -1188,7 +1188,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             gl.items.push_back(il);
           }
           gl.colH =
-              kCardPad + gl.colHdrH + 5.0 + itemsCollapsedH + kCardPad + 2.0;
+              (kCardPad + 3.0) + gl.colHdrH + 5.0 + itemsCollapsedH +
+              (kCardPad + 3.0) + 2.0;
           gl.expH = gl.expHdrH + 2.0 + itemsExpandedH;
           gl.cardH = gl.colH * (1.0 - gl.expFrac) + gl.expH * gl.expFrac;
         } else {
@@ -1223,7 +1224,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
           gl.headerH =
               gl.colHdrH * (1.0 - gl.expFrac) + gl.expHdrH * gl.expFrac;
           double colContentH = 20.0 + (n->body.empty() ? 0.0 : 21.0);
-          gl.colH = (kCardPad + 2.0) * 2.0 + std::max(kIconSz, colContentH);
+          gl.colH = (kCardPad + 5.0) * 2.0 + std::max(kIconSz, colContentH);
           double expContentH =
               24.0 + 20.0 +
               (il.fullBodyH > 0.0 ? (4.0 + il.fullBodyH) : 0.0) +
@@ -1374,8 +1375,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
           }
 
           double tx = crRect.x + kTxOff;
-          double hdrY = crRect.y + (multi ? (kCardPad * (1.0 - gl.expFrac))
-                                          : ((kCardPad + 2.0) * (1.0 - gl.expFrac) +
+          double hdrY = crRect.y + (multi ? ((kCardPad + 3.0) * (1.0 - gl.expFrac))
+                                          : ((kCardPad + 5.0) * (1.0 - gl.expFrac) +
                                              14.0 * gl.expFrac));
 
           std::string timeStr =
@@ -1384,27 +1385,26 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                   : formatTimeShort(gl.g.latestTimeMs, nowTm);
           std::string dotTime = " • " + timeStr;
           double timeW = ui::measureUiText(cr, dotTime, ap.fontFamily.main,
-                                           kMetaPx, 400)
+                                           kMetaPx, 500)
                              .x +
                          2.0;
 
           int expAid = kAnimNotifExpandBase + (gIdx % 18);
-          Color expBaseBg =
-              Color::mix(ap.colors.colLayer3, ap.colors.colLayer2, 0.62);
+          Color expBaseBg = ap.colors.colLayer0;
           Color expBg = stateBg(expBaseBg, ap.colors.colLayer2Hover,
                                 ap.colors.colLayer2Active,
                                 vs.hoverAnims.hover(expAid),
                                 vs.hoverAnims.press(expAid));
 
           if (multi) {
-            // Count + chevron pill (`N ⌄` / `N ^`) — count stays visible in both states
+            // Compact darker count + chevron pill (`N ⌄` / `N ^`)
             std::string cntBadge = std::to_string(gl.g.items.size());
             double cntTextW = ui::measureUiText(cr, cntBadge,
                                                 ap.fontFamily.main, kMetaPx,
                                                 600)
                                   .x;
-            double expW = std::max(44.0, cntTextW + 26.0);
-            double expH = 22.0;
+            double expW = std::max(38.0, cntTextW + 22.0);
+            double expH = 19.0;
             Rect expR{crRect.x + crRect.w - kCardPadX - expW,
                       hdrY + (gl.headerH - expH) * 0.5, expW, expH};
             lui::drawRoundedRect(cr, expR.x, expR.y, expR.w, expR.h, expH * 0.5,
@@ -1414,12 +1414,12 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             cntO.sizePx = kMetaPx;
             cntO.weight = 600;
             cntO.align = ui::Align::Center;
-            ui::drawUiText(cr, cntBadge, ap.colors.colOnLayer2,
-                           Rect{expR.x + 5.0, expR.y,
-                                std::max(12.0, expR.w - 22.0), expH},
+            ui::drawUiText(cr, cntBadge, ap.colors.colOnSurface,
+                           Rect{expR.x + 4.0, expR.y,
+                                std::max(10.0, expR.w - 19.0), expH},
                            cntO);
-            ui::drawSymbol(cr, "keyboard_arrow_down", 16.0,
-                           ap.colors.colOnLayer2, expR.x + expR.w - 11.0,
+            ui::drawSymbol(cr, "keyboard_arrow_down", 14.0,
+                           ap.colors.colOnSurface, expR.x + expR.w - 10.0,
                            expR.y + expH * 0.5, 0.0, -1, gl.expFrac * kPi);
 
             // Header: AppName • <time>
@@ -1435,13 +1435,13 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             hOpts.family = ap.fontFamily.main;
             hOpts.sizePx = kMetaPx;
             hOpts.weight = 500;
-            ui::drawUiText(cr, gl.g.appName, ap.colors.colSubtext,
+            ui::drawUiText(cr, gl.g.appName, ap.colors.colOnSurfaceVariant,
                            Rect{tx, hdrY, nameW, gl.headerH}, hOpts);
             ui::UiTextOptions tOpts;
             tOpts.family = ap.fontFamily.main;
             tOpts.sizePx = kMetaPx;
-            tOpts.weight = 400;
-            ui::drawUiText(cr, dotTime, ap.colors.colSubtext,
+            tOpts.weight = 500;
+            ui::drawUiText(cr, dotTime, ap.colors.colOnSurfaceVariant,
                            Rect{tx + nameW, hdrY, timeW, gl.headerH}, tOpts);
 
             // Group expand pill hit (with ±4px padding, leaving 4px clear before item 0)
@@ -1493,7 +1493,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                   so.sizePx = kTitlePx;
                   so.weight = 600;
                   so.alpha = colOp;
-                  ui::drawUiText(cr, n.summary, ap.colors.colOnLayer2,
+                  ui::drawUiText(cr, n.summary, ap.colors.colOnSurface,
                                  Rect{tx + il.dismissX, iy, textColW, 19.0},
                                  so);
                 } else {
@@ -1509,15 +1509,15 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                   so.sizePx = kTitlePx;
                   so.weight = 600;
                   so.alpha = colOp;
-                  ui::drawUiText(cr, n.summary, ap.colors.colOnLayer2,
+                  ui::drawUiText(cr, n.summary, ap.colors.colOnSurface,
                                  Rect{tx + il.dismissX, iy, sumW, 19.0}, so);
                   ui::UiTextOptions bo;
                   bo.family = ap.fontFamily.main;
                   bo.sizePx = kBodyPx;
-                  bo.weight = 400;
+                  bo.weight = 500;
                   bo.alpha = colOp;
                   ui::drawUiText(cr, flattenPreviewText(n.body),
-                                 ap.colors.colSubtext,
+                                 ap.colors.colOnSurfaceVariant,
                                  Rect{tx + il.dismissX + sumW, iy,
                                       std::max(10.0, textColW - sumW), 19.0},
                                  bo);
@@ -1619,7 +1619,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                 so.sizePx = kTitlePx;
                 so.weight = 600;
                 so.alpha = eOp;
-                ui::drawUiText(cr, n.summary, ap.colors.colOnLayer2,
+                ui::drawUiText(cr, n.summary, ap.colors.colOnSurface,
                                Rect{rowTx, titleY, titleW, 20.0}, so);
 
                 std::string timeLabel =
@@ -1634,9 +1634,9 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                   ui::UiTextOptions to;
                   to.family = ap.fontFamily.main;
                   to.sizePx = kMetaPx;
-                  to.weight = 400;
+                  to.weight = 500;
                   to.alpha = eOp;
-                  ui::drawUiText(cr, timeLabel, ap.colors.colSubtext,
+                  ui::drawUiText(cr, timeLabel, ap.colors.colOnSurfaceVariant,
                                  Rect{timeX, rowTopY,
                                       std::max(16.0, timeBoxW), 18.0},
                                  to);
@@ -1649,13 +1649,13 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                   ui::UiTextOptions bo;
                   bo.family = ap.fontFamily.main;
                   bo.sizePx = kBodyPx;
-                  bo.weight = 400;
+                  bo.weight = 500;
                   bo.wrap = true;
                   bo.maxLines = (il.itemExpFrac > 0.3) ? 10 : 2;
                   bo.elideRight = true;
                   bo.alpha = eOp;
                   ui::drawUiText(
-                      cr, n.body, ap.colors.colSubtext,
+                      cr, n.body, ap.colors.colOnSurfaceVariant,
                       Rect{rowTx, curY, textColW, il.shownBodyH + 2.0}, bo);
                   curY += il.shownBodyH;
                 }
@@ -1752,7 +1752,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             so.family = ap.fontFamily.main;
             so.sizePx = kTitlePx;
             so.weight = 600;
-            ui::drawUiText(cr, n.summary, ap.colors.colOnLayer2,
+            ui::drawUiText(cr, n.summary, ap.colors.colOnSurface,
                            Rect{tx, titleY, titleW, 20.0}, so);
 
             int cAid = kAnimNotifCloseBase + (actionBtnSlot++ % 28);
@@ -1787,8 +1787,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             ui::UiTextOptions tOpts;
             tOpts.family = ap.fontFamily.main;
             tOpts.sizePx = kMetaPx;
-            tOpts.weight = (gl.expFrac < 0.5) ? 400 : 500;
-            ui::drawUiText(cr, metaText, ap.colors.colSubtext,
+            tOpts.weight = 500;
+            ui::drawUiText(cr, metaText, ap.colors.colOnSurfaceVariant,
                            Rect{metaX, hdrY, std::max(16.0, metaW), 20.0},
                            tOpts);
 
@@ -1800,14 +1800,14 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
               ui::UiTextOptions bo;
               bo.family = ap.fontFamily.main;
               bo.sizePx = kBodyPx;
-              bo.weight = 400;
+              bo.weight = 500;
               bo.wrap = (gl.expFrac > 0.15);
               bo.maxLines = (gl.expFrac > 0.3) ? 10 : 1;
               bo.elideRight = true;
               ui::drawUiText(cr,
                              (gl.expFrac > 0.15) ? n.body
                                                  : flattenPreviewText(n.body),
-                             ap.colors.colSubtext,
+                             ap.colors.colOnSurfaceVariant,
                              Rect{tx, curY, bodyW, il.shownBodyH + 2.0}, bo);
               curY += il.shownBodyH;
             }

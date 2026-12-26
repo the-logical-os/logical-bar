@@ -1055,10 +1055,10 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
     constexpr double kMetaPx = 12.0;
     constexpr double kTitlePx = 14.0;
     constexpr double kBodyPx = 13.0;
-    constexpr double kCardGap = 8.0;
+    constexpr double kCardGap = 6.0;
     constexpr double kSectionGap = 10.0;
     constexpr double kSilentHdrH = 24.0;
-    constexpr double kCardPad = 10.0;
+    constexpr double kCardPad = 8.0;
     constexpr double kIconSz = 36.0;
     constexpr double kIconGap = 12.0;
     constexpr double kTxOff = kCardPad + kIconSz + kIconGap; // 62.0
@@ -1111,11 +1111,11 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
         bool multi = (gl.g.items.size() > 1);
         size_t nItems = gl.g.items.size();
         if (multi) {
-          gl.colHdrH = 22.0;
-          gl.expHdrH = 49.0;
+          gl.colHdrH = 20.0;
+          gl.expHdrH = 56.0;
           gl.headerH =
               gl.colHdrH * (1.0 - gl.expFrac) + gl.expHdrH * gl.expFrac;
-          gl.bodyTopGap = 6.0 * (1.0 - gl.expFrac) + 2.0 * gl.expFrac;
+          gl.bodyTopGap = 3.0 * (1.0 - gl.expFrac) + 2.0 * gl.expFrac;
           gl.botPad = kCardPad * (1.0 - gl.expFrac) + 0.0 * gl.expFrac;
 
           double itemsCollapsedH = 0.0;
@@ -1162,12 +1162,12 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                 il.actionRowH;
             il.expandedH =
                 12.0 + std::max(contentH, il.thumb ? 36.0 : 0.0) + 12.0;
-            il.collapsedH = (k < 2) ? 20.0 : 0.0;
+            il.collapsedH = (k < 2) ? 18.0 : 0.0;
             il.drawH = il.collapsedH * (1.0 - gl.expFrac) +
                        il.expandedH * gl.expFrac;
             il.stepAfter =
                 (k + 1 < nItems)
-                    ? (((k < 1) ? 4.0 : 0.0) * (1.0 - gl.expFrac) +
+                    ? (((k < 1) ? 2.0 : 0.0) * (1.0 - gl.expFrac) +
                        2.0 * gl.expFrac)
                     : 0.0;
             auto dit = vs.notifItemDismissX.find(n->id);
@@ -1175,7 +1175,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                 (dit != vs.notifItemDismissX.end()) ? dit->second.value() : 0.0;
             if (k < 2) {
               if (k > 0)
-                itemsCollapsedH += 4.0;
+                itemsCollapsedH += 2.0;
               itemsCollapsedH += il.collapsedH;
             }
             if (k > 0)
@@ -1183,7 +1183,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             itemsExpandedH += il.expandedH;
             gl.items.push_back(il);
           }
-          gl.colH = kCardPad + gl.colHdrH + 6.0 + itemsCollapsedH + kCardPad;
+          gl.colH = kCardPad + gl.colHdrH + 3.0 + itemsCollapsedH + kCardPad;
           gl.expH = gl.expHdrH + 2.0 + itemsExpandedH;
           gl.cardH = gl.colH * (1.0 - gl.expFrac) + gl.expH * gl.expFrac;
         } else {
@@ -1298,7 +1298,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
           }
           bool multi = (gl.g.items.size() > 1);
           Color cardSurface =
-              Color::mix(ap.m3.m3surfaceContainerHigh, ap.colors.colLayer2, 0.5);
+              Color::mix(ap.colors.colLayer1, ap.colors.colLayer2, 0.5)
+                  .withAlpha(0.72);
           Color cardBg = hasCrit ? Color::mix(ap.colors.colErrorContainer,
                                               cardSurface, 0.35)
                                  : cardSurface;

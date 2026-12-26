@@ -1055,8 +1055,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
     constexpr double kMetaPx = 12.0;
     constexpr double kTitlePx = 14.0;
     constexpr double kBodyPx = 13.0;
-    constexpr double kCardGap = 10.0;
-    constexpr double kSectionGap = 12.0;
+    constexpr double kCardGap = 8.0;
+    constexpr double kSectionGap = 10.0;
     constexpr double kSilentHdrH = 24.0;
     constexpr double kCardPad = 14.0;
     constexpr double kIconSz = 36.0;
@@ -1140,8 +1140,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                                                         kBodyPx, textColW, 400)
                                    .y);
             il.compactBodyH = std::min(il.fullBodyH, 38.0);
-            il.canExpand = (il.fullBodyH > il.compactBodyH + 1.0) ||
-                           !il.realActions.empty() || (il.thumb != nullptr);
+            il.canExpand = true;
             auto iExpIt = vs.notifItemExpanded.find(n->id);
             il.itemExpanded = il.canExpand &&
                               (iExpIt != vs.notifItemExpanded.end()) &&
@@ -1170,7 +1169,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             il.stepAfter =
                 (k + 1 < nItems)
                     ? (((k < 1) ? 4.0 : 0.0) * (1.0 - gl.expFrac) +
-                       6.0 * gl.expFrac)
+                       2.0 * gl.expFrac)
                     : 0.0;
             auto dit = vs.notifItemDismissX.find(n->id);
             il.dismissX =
@@ -1181,7 +1180,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
               itemsCollapsedH += il.collapsedH;
             }
             if (k > 0)
-              itemsExpandedH += 6.0;
+              itemsExpandedH += 2.0;
             itemsExpandedH += il.expandedH;
             gl.items.push_back(il);
           }
@@ -1444,15 +1443,21 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
               Rect itemR{crRect.x + il.dismissX, iy, crRect.w,
                          std::max(1.0, il.drawH)};
 
-              // Each expanded item renders as its own distinct rounded card (no hairlines / no outer box)
+              // Each expanded item renders with connected M3 grouped radii
               if (gl.expFrac > 0.02) {
+                double irTop = (k == 0) ? 18.0 : 5.0;
+                double irBot = (k + 1 == gl.items.size()) ? 18.0 : 5.0;
                 Color itemBg = (n.urgency == "Critical")
                                    ? Color::mix(ap.colors.colErrorContainer,
                                                 ap.colors.colLayer2, 0.35)
                                    : ap.colors.colLayer2;
-                lui::drawRoundedRect(
-                    cr, itemR.x, itemR.y, itemR.w, itemR.h, 16.0,
-                    itemBg.withAlpha(itemBg.a * gl.expFrac * itemAlpha));
+                cairo_save(cr);
+                roundedRectCornersPath(cr, itemR.x, itemR.y, itemR.w, itemR.h,
+                                       irTop, irTop, irBot, irBot);
+                lui::setColor(
+                    cr, itemBg.withAlpha(itemBg.a * gl.expFrac * itemAlpha));
+                cairo_fill(cr);
+                cairo_restore(cr);
               }
 
               // Collapsed preview lines (up to 2 compact lines)

@@ -2898,9 +2898,9 @@ void testSidebarRightNotificationInteractions() {
     CHECK(aliCardItemExp.rect.h >= cardHBeforeItem);
     CHECK(findHit(lbar::sr::SrHitKind::NotifAction, "reply", 101).kind ==
           lbar::sr::SrHitKind::NotifAction);
-    // Item 102 has short body and no actions/thumbnail -> must NOT show a dead chevron
+    // Every expanded group item keeps its expand chevron unconditionally
     CHECK(findHit(lbar::sr::SrHitKind::NotifItemExpand, "", 102).kind ==
-          lbar::sr::SrHitKind::None);
+          lbar::sr::SrHitKind::NotifItemExpand);
 
     // Scroll test: every notification hit stays clipped to notifListRect and shifts by scrollY
     double aliExpYBeforeScroll =

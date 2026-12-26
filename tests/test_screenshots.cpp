@@ -1169,46 +1169,108 @@ void testSidebarRightSnapshots() {
     vs.dialogOriginTitle = "Internet";
     snapSr("sidebar_right_dialog_morph.png", vs);
   }
-  // Expanded notification group with action buttons & DND active
+  // Grouped & expanded notification cards (matching Android grouped style + Silent section)
   {
+    std::string thumbPath =
+        "/tmp/lbar_test_notif_thumb_" + std::to_string(getpid()) + ".png";
+    {
+      auto *ts = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 72, 72);
+      cairo_t *tcr = cairo_create(ts);
+      cairo_set_source_rgb(tcr, 0.88, 0.36, 0.25);
+      cairo_paint(tcr);
+      cairo_set_source_rgb(tcr, 0.98, 0.86, 0.56);
+      cairo_arc(tcr, 36.0, 36.0, 20.0, 0.0, 2.0 * 3.14159265359);
+      cairo_fill(tcr);
+      cairo_destroy(tcr);
+      CHECK(cairo_surface_write_to_png(ts, thumbPath.c_str()) ==
+            CAIRO_STATUS_SUCCESS);
+      cairo_surface_destroy(ts);
+    }
+    std::tm nowTm = svc.state.currentLocalTime();
+    int64_t nowMs = static_cast<int64_t>(std::mktime(&nowTm)) * 1000LL;
     svc.notifications.setSnapshotState(
         {
             {1,
-             "Telegram",
-             "org.telegram.desktop-symbolic",
-             "Alex",
-             "Sent you the new screenshot tests for logical-bar! Check out the "
-             "container transform and wavy progress bar.",
+             "AliExpress",
+             "applications-shopping",
+             "Year in Review",
+             "110 days spent exploring deals and favorites across 2026.",
              "Normal",
-             0,
-             {{"reply", "Reply"}, {"mark-read", "Mark read"}},
+             nowMs - 4 * 3600LL * 1000LL,
+             {{"open", "Open"}, {"mute", "Mute"}},
              ""},
             {2,
-             "Telegram",
-             "org.telegram.desktop-symbolic",
-             "Anna",
-             "Also added drag-and-drop quick tiles reordering.",
+             "AliExpress",
+             "applications-shopping",
+             "Price drop alert",
+             "RGB LED strip lights BTF-LIGHTING 5m kit is now 37% off.",
              "Normal",
-             0,
+             nowMs - 12 * 3600LL * 1000LL,
+             {},
+             "file://" + thumbPath},
+            {3,
+             "AliExpress",
+             "applications-shopping",
+             "Special coupon",
+             "Use your bonus coupon before midnight on selected accessories.",
+             "Normal",
+             nowMs - 20 * 3600LL * 1000LL,
+             {},
+             thumbPath},
+            {4,
+             "Gmail",
+             "mail-unread",
+             "Reddit",
+             "\"Yet another dynamic island for Hyprland\" is trending today.",
+             "Normal",
+             nowMs - 6 * 3600LL * 1000LL,
              {},
              ""},
-            {3,
+            {5,
+             "Gmail",
+             "mail-unread",
+             "Weekly Digest",
+             "Here are your saved articles and project updates from this week.",
+             "Normal",
+             nowMs - 8 * 3600LL * 1000LL,
+             {},
+             ""},
+            {6,
+             "Screen Recorder",
+             "camera-video",
+             "Screen recording saved",
+             "Tap to view",
+             "Normal",
+             nowMs - 3 * 3600LL * 1000LL,
+             {},
+             thumbPath},
+            {7,
              "System",
              "",
              "Battery Saver",
              "Switched to balanced power profile.",
              "Low",
-             0,
+             nowMs - 15 * 60LL * 1000LL,
              {},
              ""},
         },
-        3, true);
-    lbar::sr::SidebarRightViewState vs;
-    vs.bottomCollapsed = true;
-    vs.notifGroupExpanded["Telegram"] = true;
-    vs.dndToggledFrac = 1.0;
-    vs.dndBounceFrac = 0.6;
-    snapSr("sidebar_right_notif_expanded.png", vs);
+        7, false);
+    {
+      lbar::sr::SidebarRightViewState vs;
+      vs.bottomCollapsed = true;
+      snapSr("sidebar_right_notif_grouped.png", vs);
+    }
+    {
+      lbar::sr::SidebarRightViewState vs;
+      vs.bottomCollapsed = true;
+      vs.notifGroupExpanded["AliExpress"] = true;
+      vs.dndToggledFrac = 1.0;
+      vs.dndBounceFrac = 0.6;
+      svc.notifications.setSnapshotState(svc.notifications.list(), 7, true);
+      snapSr("sidebar_right_notif_expanded.png", vs);
+      svc.notifications.setSnapshotState(svc.notifications.list(), 7, false);
+    }
+    unlink(thumbPath.c_str());
   }
   // Edit-mode drag-and-drop preview with dashed slot & lifted floating tile
   {
@@ -2613,6 +2675,334 @@ void testNotificationClearPersistence() {
   std::cout << "[PASS] testNotificationClearPersistence\n";
 }
 
+void testSidebarRightNotificationInteractions() {
+  namespace fs = std::filesystem;
+  const char *origCache = std::getenv("XDG_CACHE_HOME");
+  bool hadCache = (origCache != nullptr);
+  std::string savedCache = hadCache ? origCache : "";
+  std::string tmpRoot =
+      "/tmp/lbar_test_sr_notif_int_" + std::to_string(getpid());
+  std::error_code ec;
+  fs::remove_all(tmpRoot, ec);
+  fs::create_directories(tmpRoot, ec);
+  setenv("XDG_CACHE_HOME", tmpRoot.c_str(), 1);
+
+  std::string thumbPath = tmpRoot + "/thumb.png";
+  {
+    auto *ts = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 64, 64);
+    cairo_t *tcr = cairo_create(ts);
+    cairo_set_source_rgb(tcr, 0.2, 0.65, 0.9);
+    cairo_paint(tcr);
+    cairo_destroy(tcr);
+    CHECK(cairo_surface_write_to_png(ts, thumbPath.c_str()) ==
+          CAIRO_STATUS_SUCCESS);
+    cairo_surface_destroy(ts);
+  }
+
+  {
+    lbar::WaylandApp wl;
+    lbar::BarServices svc;
+    setupRefBarFixture(svc, true);
+    auto &cfg = svc.cfg.mutableConfig();
+    cfg.quickTogglesStyle = "android";
+    cfg.androidToggleColumns = 5;
+    cfg.androidToggles = {
+        {"network", 2}, {"bluetooth", 2}, {"idleInhibitor", 1},
+    };
+
+    std::tm nowTm = svc.state.currentLocalTime();
+    int64_t nowMs = static_cast<int64_t>(std::mktime(&nowTm)) * 1000LL;
+    svc.notifications.setSnapshotState(
+        {
+            {101,
+             "AliExpress",
+             "",
+             "Year in Review",
+             "First line of a longer notification body that should wrap "
+             "cleanly across multiple lines when expanded inside the group "
+             "card and stay legible without clipping controls.",
+             "Normal",
+             nowMs - 4 * 3600LL * 1000LL,
+             {{"reply", "Reply"}, {"mark-read", "Mark read"}},
+             thumbPath},
+            {102,
+             "AliExpress",
+             "",
+             "Price drop alert",
+             "RGB LED strip lights are now discounted with a coupon inside.",
+             "Normal",
+             nowMs - 12 * 3600LL * 1000LL,
+             {},
+             ""},
+            {103,
+             "AliExpress",
+             "",
+             "Special coupon",
+             "Bonus voucher waiting for checkout today before midnight.",
+             "Normal",
+             nowMs - 20 * 3600LL * 1000LL,
+             {},
+             ""},
+            {201,
+             "Gmail",
+             "",
+             "Reddit",
+             "Yet another dynamic island for Hyprland is trending.",
+             "Normal",
+             nowMs - 6 * 3600LL * 1000LL,
+             {},
+             ""},
+            {202,
+             "Gmail",
+             "",
+             "Digest",
+             "Weekly project updates and unread threads summary.",
+             "Normal",
+             nowMs - 8 * 3600LL * 1000LL,
+             {},
+             ""},
+            {301,
+             "Notes",
+             "",
+             "Sync complete",
+             "Line one of a multi-line single notification body.\n"
+             "Line two adds extra height to verify layout.\n"
+             "Line three ensures action buttons remain strictly unclipped "
+             "inside the expanded single-item notification card.",
+             "Normal",
+             nowMs - 2 * 3600LL * 1000LL,
+             {{"open", "Open"}},
+             thumbPath},
+            {401,
+             "System",
+             "",
+             "Battery Saver",
+             "Switched to balanced power profile.",
+             "Low",
+             nowMs - 15 * 60LL * 1000LL,
+             {},
+             ""},
+        },
+        7, false);
+
+    lbar::sr::SidebarRight sr(wl, svc);
+    auto &vs = sr.viewState();
+    vs.bottomCollapsed = true;
+
+    auto renderOnce = [&]() {
+      auto *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 460, 1000);
+      cairo_t *cr = cairo_create(s);
+      lbar::sr::renderSidebarRight(cr, svc, 460, 1000, vs, 1000);
+      cairo_destroy(cr);
+      cairo_surface_destroy(s);
+    };
+    auto rectContainsRect = [](const lbar::Rect &outer,
+                               const lbar::Rect &inner) {
+      return inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5 &&
+             inner.x + inner.w <= outer.x + outer.w + 0.5 &&
+             inner.y + inner.h <= outer.y + outer.h + 0.5;
+    };
+    auto findHit = [&](lbar::sr::SrHitKind kind, const std::string &str = "",
+                       int idx = -999) -> lbar::sr::SrHitZone {
+      for (int i = static_cast<int>(vs.hits.size()) - 1; i >= 0; --i) {
+        const auto &h = vs.hits[i];
+        if (h.kind != kind)
+          continue;
+        if (!str.empty() && h.strData != str)
+          continue;
+        if (idx != -999 && h.index != idx)
+          continue;
+        return h;
+      }
+      return {};
+    };
+    auto clickRect = [&](const lbar::Rect &r) {
+      double cx = r.x + r.w * 0.5;
+      double cy = r.y + r.h * 0.5;
+      sr.simulatePointerButton(272 /* BTN_LEFT */, true, cx, cy);
+      sr.simulatePointerButton(272 /* BTN_LEFT */, false, cx, cy);
+    };
+
+    renderOnce();
+
+    // Verify split quick tile ToggleIcon is hit inside left icon box and ToggleTile on right half
+    auto netTile = vs.lastTileRects.find("network");
+    CHECK(netTile != vs.lastTileRects.end());
+    auto iconHit = lbar::sr::hitTestSidebarRight(
+        vs, netTile->second.x + 28.0, netTile->second.y + 28.0);
+    CHECK(iconHit.kind == lbar::sr::SrHitKind::ToggleIcon);
+    CHECK(iconHit.strData == "network");
+    auto bodyHit = lbar::sr::hitTestSidebarRight(
+        vs, netTile->second.x + netTile->second.w - 20.0,
+        netTile->second.y + 28.0);
+    CHECK(bodyHit.kind == lbar::sr::SrHitKind::ToggleTile);
+    CHECK(bodyHit.strData == "network");
+
+    // Verify footer buttons exist strictly below notifListRect
+    auto setH = findHit(lbar::sr::SrHitKind::NotifSettings);
+    auto clrH = findHit(lbar::sr::SrHitKind::NotifClear);
+    auto dndH = findHit(lbar::sr::SrHitKind::NotifDnd);
+    CHECK(setH.kind == lbar::sr::SrHitKind::NotifSettings);
+    CHECK(clrH.kind == lbar::sr::SrHitKind::NotifClear);
+    CHECK(dndH.kind == lbar::sr::SrHitKind::NotifDnd);
+    CHECK(setH.rect.y >= vs.notifListRect.y + vs.notifListRect.h);
+    CHECK(clrH.rect.y >= vs.notifListRect.y + vs.notifListRect.h);
+    CHECK(dndH.rect.y >= vs.notifListRect.y + vs.notifListRect.h);
+
+    // Verify group expand pills exist for AliExpress, Gmail, Notes, System
+    auto aliExp = findHit(lbar::sr::SrHitKind::NotifGroupExpand, "AliExpress");
+    auto aliCardCol =
+        findHit(lbar::sr::SrHitKind::NotifGroupCard, "AliExpress");
+    CHECK(aliExp.kind == lbar::sr::SrHitKind::NotifGroupExpand);
+    CHECK(aliCardCol.kind == lbar::sr::SrHitKind::NotifGroupCard);
+    CHECK(findHit(lbar::sr::SrHitKind::NotifGroupExpand, "Gmail").kind ==
+          lbar::sr::SrHitKind::NotifGroupExpand);
+    CHECK(findHit(lbar::sr::SrHitKind::NotifGroupExpand, "Notes").kind ==
+          lbar::sr::SrHitKind::NotifGroupExpand);
+    CHECK(findHit(lbar::sr::SrHitKind::NotifGroupExpand, "System").kind ==
+          lbar::sr::SrHitKind::NotifGroupExpand);
+
+    // Clicking AliExpress expand pill flips state and increases card height
+    clickRect(aliExp.rect);
+    CHECK(vs.notifGroupExpanded["AliExpress"]);
+    renderOnce();
+    auto aliCardExp =
+        findHit(lbar::sr::SrHitKind::NotifGroupCard, "AliExpress");
+    CHECK(aliCardExp.rect.h > aliCardCol.rect.h + 40.0);
+
+    // All inner controls for item 101 must exist strictly inside list & AliExpress card
+    auto item101Exp =
+        findHit(lbar::sr::SrHitKind::NotifItemExpand, "", 101);
+    auto item101Close = findHit(lbar::sr::SrHitKind::NotifClose, "", 101);
+    auto item101Act =
+        findHit(lbar::sr::SrHitKind::NotifAction, "reply", 101);
+    auto item101Copy = findHit(lbar::sr::SrHitKind::NotifCopy, "", 101);
+    CHECK(item101Exp.kind == lbar::sr::SrHitKind::NotifItemExpand);
+    CHECK(item101Close.kind == lbar::sr::SrHitKind::NotifClose);
+    CHECK(item101Act.kind == lbar::sr::SrHitKind::NotifAction);
+    CHECK(item101Copy.kind == lbar::sr::SrHitKind::NotifCopy);
+    CHECK(rectContainsRect(vs.notifListRect, item101Exp.rect));
+    CHECK(rectContainsRect(aliCardExp.rect, item101Exp.rect));
+    CHECK(rectContainsRect(aliCardExp.rect, item101Close.rect));
+    CHECK(rectContainsRect(aliCardExp.rect, item101Act.rect));
+    CHECK(rectContainsRect(aliCardExp.rect, item101Copy.rect));
+
+    // Clicking inner item expand toggles item 101 WITHOUT collapsing AliExpress
+    double cardHBeforeItem = aliCardExp.rect.h;
+    clickRect(item101Exp.rect);
+    CHECK(vs.notifGroupExpanded["AliExpress"]);
+    CHECK(vs.notifItemExpanded[101]);
+    renderOnce();
+    auto aliCardItemExp =
+        findHit(lbar::sr::SrHitKind::NotifGroupCard, "AliExpress");
+    CHECK(aliCardItemExp.rect.h >= cardHBeforeItem);
+
+    // Scroll test: every notification hit stays clipped to notifListRect and shifts by scrollY
+    double aliExpYBeforeScroll =
+        findHit(lbar::sr::SrHitKind::NotifGroupExpand, "AliExpress").rect.y;
+    if (vs.notifMaxScroll > 10.0) {
+      vs.notifScrollY = 20.0;
+      renderOnce();
+      auto aliExpScrolled =
+          findHit(lbar::sr::SrHitKind::NotifGroupExpand, "AliExpress");
+      if (aliExpScrolled.kind == lbar::sr::SrHitKind::NotifGroupExpand) {
+        CHECK(std::abs((aliExpYBeforeScroll - 20.0) - aliExpScrolled.rect.y) <
+              1.0);
+      }
+      for (const auto &h : vs.hits) {
+        if (h.kind == lbar::sr::SrHitKind::NotifGroupCard ||
+            h.kind == lbar::sr::SrHitKind::NotifGroupExpand ||
+            h.kind == lbar::sr::SrHitKind::NotifItemExpand ||
+            h.kind == lbar::sr::SrHitKind::NotifClose ||
+            h.kind == lbar::sr::SrHitKind::NotifAction ||
+            h.kind == lbar::sr::SrHitKind::NotifCopy) {
+          CHECK(rectContainsRect(vs.notifListRect, h.rect));
+        }
+      }
+      vs.notifScrollY = 0.0;
+      renderOnce();
+    }
+
+    // Clicking NotifAction fires invokeAction (discards item 101)
+    item101Act = findHit(lbar::sr::SrHitKind::NotifAction, "reply", 101);
+    CHECK(item101Act.kind == lbar::sr::SrHitKind::NotifAction);
+    clickRect(item101Act.rect);
+    renderOnce();
+    CHECK(svc.notifications.list().size() == 6);
+
+    // Clicking NotifClose dismisses item 102 while keeping item 103
+    auto item102Close = findHit(lbar::sr::SrHitKind::NotifClose, "", 102);
+    CHECK(item102Close.kind == lbar::sr::SrHitKind::NotifClose);
+    clickRect(item102Close.rect);
+    renderOnce();
+    CHECK(svc.notifications.list().size() == 5);
+    bool found103 = false;
+    for (const auto &n : svc.notifications.list()) {
+      if (n.id == 103)
+        found103 = true;
+    }
+    CHECK(found103);
+
+    // Clicking group card toggles expansion (Gmail: expand then collapse)
+    auto gmailCard = findHit(lbar::sr::SrHitKind::NotifGroupCard, "Gmail");
+    CHECK(gmailCard.kind == lbar::sr::SrHitKind::NotifGroupCard);
+    double gmailColH = gmailCard.rect.h;
+    clickRect(gmailCard.rect);
+    CHECK(vs.notifGroupExpanded["Gmail"]);
+    renderOnce();
+    auto gmailCardExp = findHit(lbar::sr::SrHitKind::NotifGroupCard, "Gmail");
+    CHECK(gmailCardExp.rect.h > gmailColH + 20.0);
+    auto gmailExpBtn =
+        findHit(lbar::sr::SrHitKind::NotifGroupExpand, "Gmail");
+    clickRect(gmailExpBtn.rect);
+    CHECK(!vs.notifGroupExpanded["Gmail"]);
+    renderOnce();
+    CHECK(std::abs(findHit(lbar::sr::SrHitKind::NotifGroupCard, "Gmail")
+                       .rect.h -
+                   gmailColH) < 1.0);
+
+    // Expand single-item multi-line Notes notification and verify unclipped controls
+    auto notesExp = findHit(lbar::sr::SrHitKind::NotifGroupExpand, "Notes");
+    CHECK(notesExp.kind == lbar::sr::SrHitKind::NotifGroupExpand);
+    clickRect(notesExp.rect);
+    CHECK(vs.notifGroupExpanded["Notes"]);
+    renderOnce();
+    auto notesCardExp = findHit(lbar::sr::SrHitKind::NotifGroupCard, "Notes");
+    auto notesAct = findHit(lbar::sr::SrHitKind::NotifAction, "open", 301);
+    auto notesCopy = findHit(lbar::sr::SrHitKind::NotifCopy, "", 301);
+    auto notesClose = findHit(lbar::sr::SrHitKind::NotifClose, "", 301);
+    CHECK(notesAct.kind == lbar::sr::SrHitKind::NotifAction);
+    CHECK(notesCopy.kind == lbar::sr::SrHitKind::NotifCopy);
+    CHECK(notesClose.kind == lbar::sr::SrHitKind::NotifClose);
+    CHECK(rectContainsRect(notesCardExp.rect, notesAct.rect));
+    CHECK(rectContainsRect(notesCardExp.rect, notesCopy.rect));
+    CHECK(rectContainsRect(notesCardExp.rect, notesClose.rect));
+
+    // Clicking DND toggles silent state false -> true -> false
+    CHECK(!svc.notifications.silent());
+    dndH = findHit(lbar::sr::SrHitKind::NotifDnd);
+    clickRect(dndH.rect);
+    CHECK(svc.notifications.silent());
+    renderOnce();
+    dndH = findHit(lbar::sr::SrHitKind::NotifDnd);
+    clickRect(dndH.rect);
+    CHECK(!svc.notifications.silent());
+    renderOnce();
+
+    // Clicking Clear all clears all notifications
+    clrH = findHit(lbar::sr::SrHitKind::NotifClear);
+    clickRect(clrH.rect);
+    CHECK(svc.notifications.list().empty());
+  }
+
+  if (hadCache)
+    setenv("XDG_CACHE_HOME", savedCache.c_str(), 1);
+  else
+    unsetenv("XDG_CACHE_HOME");
+  fs::remove_all(tmpRoot, ec);
+  std::cout << "[PASS] testSidebarRightNotificationInteractions\n";
+}
+
 } // namespace
 
 int main() {
@@ -2629,6 +3019,7 @@ int main() {
   testLogicalSettingsLaunchAndSidebarClicks();
   testAsyncMediaAndSpectrum();
   testNotificationClearPersistence();
+  testSidebarRightNotificationInteractions();
   lbar::ui::clearPrimitiveCaches();
   std::cout << "ALL TESTS PASSED\n";
   return 0;

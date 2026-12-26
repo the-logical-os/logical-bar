@@ -34,6 +34,8 @@ public:
   void simulatePointerButton(uint32_t btn, bool pressed, double x, double y) {
     handleButton(btn, pressed, x, y);
   }
+  void simulatePointerMotion(double x, double y) { handleMotion(x, y); }
+  void simulatePointerAxis(double dx, double dy) { handleAxis(dx, dy); }
 
   SidebarRightViewState &viewState() { return vs_; }
   std::function<void()> onStateChanged;
@@ -58,9 +60,11 @@ private:
   void commitEditDrag();
   void cancelEditDrag();
   void toggleNotifGroup(const std::string &appName);
+  void toggleNotifItem(int id);
   void startDismissNotif(int id, bool left = false);
   void startDismissGroup(const std::string &appName, bool left = false);
   void startClearAllNotifications();
+  void flushPendingNotifDismissals();
 
   WaylandApp &wl_;
   BarServices &svc_;

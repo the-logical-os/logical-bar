@@ -29,8 +29,10 @@ enum class SrHitKind {
   NotifClose,
   NotifGroupExpand,
   NotifGroupCard,
+  NotifItemExpand,
   NotifAction,
   NotifCopy,
+  NotifSettings,
   NotifDnd,
   NotifClear,
   BottomCollapse,
@@ -267,6 +269,8 @@ struct SidebarRightViewState {
   // Notification groups, actions, swipe-dismiss & footer button animations
   std::unordered_map<std::string, bool> notifGroupExpanded;
   std::unordered_map<std::string, SpringValue> notifGroupExpandAnim;
+  std::unordered_map<int, bool> notifItemExpanded;
+  std::unordered_map<int, SpringValue> notifItemExpandAnim;
   std::unordered_map<std::string, SpringValue> notifGroupSwipeX;
   std::unordered_map<int, SpringValue> notifItemDismissX;
   std::unordered_map<int, uint64_t> notifCopiedUntilMs;

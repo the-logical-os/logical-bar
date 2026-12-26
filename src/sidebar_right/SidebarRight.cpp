@@ -246,8 +246,10 @@ void SidebarRight::close() {
   vs_.draggingSlider = false;
   cancelEditDrag();
   notifSwipeCandidate_ = false;
+  notifSwipeApp_.clear();
   vs_.notifSwipingGroup.clear();
   vs_.hoverAnims.clear();
+  flushPendingNotifDismissals();
   double now = steadyNowMsF();
   centerOpacityAnim_.animateTo(1.0, motion::effectsDefault(), now);
   todoModalAnim_.animateTo(0.0, motion::spatialDefault(), now);
@@ -466,8 +468,11 @@ void SidebarRight::tick(double nowMs) {
     }
   }
 
-  // Notification group expand/collapse & swipe/dismiss animations
+  // Notification group/item expand/collapse & swipe/dismiss animations
   for (auto &[app, anim] : vs_.notifGroupExpandAnim) {
+    dirty |= anim.update(nowMs);
+  }
+  for (auto &[id, anim] : vs_.notifItemExpandAnim) {
     dirty |= anim.update(nowMs);
   }
   for (auto &[app, anim] : vs_.notifGroupSwipeX) {
@@ -518,6 +523,8 @@ void SidebarRight::tick(double nowMs) {
       if (dit == vs_.notifItemDismissX.end() || !dit->second.running() ||
           std::abs(dit->second.value()) > 320.0) {
         vs_.notifItemDismissX.erase(id);
+        vs_.notifItemExpanded.erase(id);
+        vs_.notifItemExpandAnim.erase(id);
         svc_.notifications.discard(id);
         it = pendingDismissIds_.erase(it);
         dirty = true;
@@ -544,8 +551,12 @@ void SidebarRight::tick(double nowMs) {
         vs_.notifGroupSwipeX.erase(app);
         vs_.notifGroupExpanded.erase(app);
         vs_.notifGroupExpandAnim.erase(app);
-        for (int id : ids)
+        for (int id : ids) {
+          vs_.notifItemDismissX.erase(id);
+          vs_.notifItemExpanded.erase(id);
+          vs_.notifItemExpandAnim.erase(id);
           svc_.notifications.discard(id);
+        }
         it = pendingDismissGroups_.erase(it);
         dirty = true;
       } else {
@@ -560,6 +571,8 @@ void SidebarRight::tick(double nowMs) {
     clearCascadeAnim_.setImmediate(0.0);
     vs_.notifGroupExpanded.clear();
     vs_.notifGroupExpandAnim.clear();
+    vs_.notifItemExpanded.clear();
+    vs_.notifItemExpandAnim.clear();
     vs_.notifGroupSwipeX.clear();
     vs_.notifItemDismissX.clear();
     svc_.notifications.discardAll();
@@ -568,7 +581,8 @@ void SidebarRight::tick(double nowMs) {
 
   // Prune stale notification animation maps for removed items/groups once settled
   if (!vs_.notifItemDismissX.empty() || !vs_.notifGroupExpanded.empty() ||
-      !vs_.notifGroupExpandAnim.empty() || !vs_.notifGroupSwipeX.empty()) {
+      !vs_.notifGroupExpandAnim.empty() || !vs_.notifItemExpanded.empty() ||
+      !vs_.notifItemExpandAnim.empty() || !vs_.notifGroupSwipeX.empty()) {
     std::unordered_set<int> liveIds;
     std::unordered_set<std::string> liveApps;
     for (const auto &n : svc_.notifications.list()) {
@@ -579,6 +593,21 @@ void SidebarRight::tick(double nowMs) {
          it != vs_.notifItemDismissX.end();) {
       if (liveIds.count(it->first) == 0 && !it->second.running())
         it = vs_.notifItemDismissX.erase(it);
+      else
+        ++it;
+    }
+    for (auto it = vs_.notifItemExpandAnim.begin();
+         it != vs_.notifItemExpandAnim.end();) {
+      if (liveIds.count(it->first) == 0 && !it->second.running())
+        it = vs_.notifItemExpandAnim.erase(it);
+      else
+        ++it;
+    }
+    for (auto it = vs_.notifItemExpanded.begin();
+         it != vs_.notifItemExpanded.end();) {
+      if (liveIds.count(it->first) == 0 &&
+          vs_.notifItemExpandAnim.count(it->first) == 0)
+        it = vs_.notifItemExpanded.erase(it);
       else
         ++it;
     }
@@ -629,10 +658,48 @@ void SidebarRight::tick(double nowMs) {
   vs_.editModeFrac = std::clamp(editModeAnim_.value(), 0.0, 1.06);
   vs_.dialogFrac = std::clamp(dialogAnim_.value(), -0.04, 1.10);
   vs_.todoModalFrac = std::clamp(todoModalAnim_.value(), 0.0, 1.08);
-  vs_.notifScrollY = notifScrollAnim_.value();
-  vs_.todoScrollY = todoScrollAnim_.value();
-  vs_.lapScrollY = lapScrollAnim_.value();
-  vs_.dialogScrollY = dialogScrollAnim_.value();
+  if (vs_.notifListRect.h > 1.0) {
+    if (notifScrollAnim_.target() > vs_.notifMaxScroll) {
+      notifScrollAnim_.animateTo(vs_.notifMaxScroll, motion::pixelSmooth(),
+                                 nowMs);
+      dirty = true;
+    }
+    vs_.notifScrollY =
+        std::clamp(notifScrollAnim_.value(), 0.0, vs_.notifMaxScroll);
+  } else {
+    vs_.notifScrollY = notifScrollAnim_.value();
+  }
+  if (vs_.todoListRect.h > 1.0) {
+    if (todoScrollAnim_.target() > vs_.todoMaxScroll) {
+      todoScrollAnim_.animateTo(vs_.todoMaxScroll, motion::pixelSmooth(),
+                                nowMs);
+      dirty = true;
+    }
+    vs_.todoScrollY =
+        std::clamp(todoScrollAnim_.value(), 0.0, vs_.todoMaxScroll);
+  } else {
+    vs_.todoScrollY = todoScrollAnim_.value();
+  }
+  if (vs_.lapListRect.h > 1.0) {
+    if (lapScrollAnim_.target() > vs_.lapMaxScroll) {
+      lapScrollAnim_.animateTo(vs_.lapMaxScroll, motion::pixelSmooth(), nowMs);
+      dirty = true;
+    }
+    vs_.lapScrollY = std::clamp(lapScrollAnim_.value(), 0.0, vs_.lapMaxScroll);
+  } else {
+    vs_.lapScrollY = lapScrollAnim_.value();
+  }
+  if (vs_.dialogListRect.h > 1.0) {
+    if (dialogScrollAnim_.target() > vs_.dialogMaxScroll) {
+      dialogScrollAnim_.animateTo(vs_.dialogMaxScroll, motion::pixelSmooth(),
+                                  nowMs);
+      dirty = true;
+    }
+    vs_.dialogScrollY =
+        std::clamp(dialogScrollAnim_.value(), 0.0, vs_.dialogMaxScroll);
+  } else {
+    vs_.dialogScrollY = dialogScrollAnim_.value();
+  }
   vs_.dndToggledFrac = std::clamp(dndToggledAnim_.value(), 0.0, 1.0);
   vs_.dndBounceFrac = std::max(0.0, dndBounceAnim_.value());
   vs_.dndWobbleRad = std::clamp(dndWobbleAnim_.value(), -0.45, 0.45);
@@ -689,6 +756,12 @@ uint64_t SidebarRight::nextWakeupMs(uint64_t nowMs) const {
   }
   if (!anim) {
     for (const auto &[k, ea] : vs_.notifGroupExpandAnim) {
+      if (ea.running()) {
+        anim = true;
+        break;
+      }
+    }
+    for (const auto &[k, ea] : vs_.notifItemExpandAnim) {
       if (ea.running()) {
         anim = true;
         break;
@@ -1016,14 +1089,95 @@ void SidebarRight::cancelEditDrag() {
 void SidebarRight::toggleNotifGroup(const std::string &appName) {
   if (appName.empty())
     return;
-  bool next = !vs_.notifGroupExpanded[appName];
+  bool prev = vs_.notifGroupExpanded[appName];
+  bool next = !prev;
   vs_.notifGroupExpanded[appName] = next;
-  auto &anim = vs_.notifGroupExpandAnim[appName];
-  anim.animateTo(next ? 1.0 : 0.0, motion::spatialDefault(), steadyNowMsF());
+  if (!vs_.useLiveAnims || !surface_.isCreated()) {
+    vs_.notifGroupExpandAnim[appName].setImmediate(next ? 1.0 : 0.0);
+  } else {
+    if (vs_.notifGroupExpandAnim.find(appName) ==
+        vs_.notifGroupExpandAnim.end()) {
+      vs_.notifGroupExpandAnim[appName].setImmediate(prev ? 1.0 : 0.0);
+    }
+    vs_.notifGroupExpandAnim[appName].animateTo(
+        next ? 1.0 : 0.0, motion::spatialDefault(), steadyNowMsF());
+  }
   requestRedraw();
 }
 
+void SidebarRight::toggleNotifItem(int id) {
+  bool prev = vs_.notifItemExpanded[id];
+  bool next = !prev;
+  vs_.notifItemExpanded[id] = next;
+  if (!vs_.useLiveAnims || !surface_.isCreated()) {
+    vs_.notifItemExpandAnim[id].setImmediate(next ? 1.0 : 0.0);
+  } else {
+    if (vs_.notifItemExpandAnim.find(id) == vs_.notifItemExpandAnim.end()) {
+      vs_.notifItemExpandAnim[id].setImmediate(prev ? 1.0 : 0.0);
+    }
+    vs_.notifItemExpandAnim[id].animateTo(
+        next ? 1.0 : 0.0, motion::spatialDefault(), steadyNowMsF());
+  }
+  requestRedraw();
+}
+
+void SidebarRight::flushPendingNotifDismissals() {
+  if (clearingAll_) {
+    clearingAll_ = false;
+    clearCascadeAnim_.setImmediate(0.0);
+    pendingDismissIds_.clear();
+    pendingDismissGroups_.clear();
+    vs_.notifGroupExpanded.clear();
+    vs_.notifGroupExpandAnim.clear();
+    vs_.notifItemExpanded.clear();
+    vs_.notifItemExpandAnim.clear();
+    vs_.notifGroupSwipeX.clear();
+    vs_.notifItemDismissX.clear();
+    svc_.notifications.discardAll();
+    return;
+  }
+  if (!pendingDismissIds_.empty()) {
+    auto ids = std::move(pendingDismissIds_);
+    pendingDismissIds_.clear();
+    for (int id : ids) {
+      vs_.notifItemDismissX.erase(id);
+      vs_.notifItemExpanded.erase(id);
+      vs_.notifItemExpandAnim.erase(id);
+      svc_.notifications.discard(id);
+    }
+  }
+  if (!pendingDismissGroups_.empty()) {
+    auto apps = std::move(pendingDismissGroups_);
+    pendingDismissGroups_.clear();
+    for (const auto &app : apps) {
+      std::vector<int> ids;
+      for (const auto &n : svc_.notifications.list()) {
+        std::string key = n.appName.empty() ? "System" : n.appName;
+        if (key == app)
+          ids.push_back(n.id);
+      }
+      vs_.notifGroupSwipeX.erase(app);
+      vs_.notifGroupExpanded.erase(app);
+      vs_.notifGroupExpandAnim.erase(app);
+      for (int id : ids) {
+        vs_.notifItemDismissX.erase(id);
+        vs_.notifItemExpanded.erase(id);
+        vs_.notifItemExpandAnim.erase(id);
+        svc_.notifications.discard(id);
+      }
+    }
+  }
+}
+
 void SidebarRight::startDismissNotif(int id, bool left) {
+  if (!vs_.useLiveAnims || !surface_.isCreated()) {
+    vs_.notifItemDismissX.erase(id);
+    vs_.notifItemExpanded.erase(id);
+    vs_.notifItemExpandAnim.erase(id);
+    svc_.notifications.discard(id);
+    requestRedraw();
+    return;
+  }
   auto &anim = vs_.notifItemDismissX[id];
   anim.animateTo(left ? -380.0 : 380.0, motion::pixelSpatialDefault(),
                  steadyNowMsF());
@@ -1035,6 +1189,25 @@ void SidebarRight::startDismissNotif(int id, bool left) {
 }
 
 void SidebarRight::startDismissGroup(const std::string &appName, bool left) {
+  if (!vs_.useLiveAnims || !surface_.isCreated()) {
+    std::vector<int> ids;
+    for (const auto &n : svc_.notifications.list()) {
+      std::string key = n.appName.empty() ? "System" : n.appName;
+      if (key == appName)
+        ids.push_back(n.id);
+    }
+    vs_.notifGroupSwipeX.erase(appName);
+    vs_.notifGroupExpanded.erase(appName);
+    vs_.notifGroupExpandAnim.erase(appName);
+    for (int id : ids) {
+      vs_.notifItemDismissX.erase(id);
+      vs_.notifItemExpanded.erase(id);
+      vs_.notifItemExpandAnim.erase(id);
+      svc_.notifications.discard(id);
+    }
+    requestRedraw();
+    return;
+  }
   auto &anim = vs_.notifGroupSwipeX[appName];
   anim.animateTo(left ? -420.0 : 420.0, motion::pixelSpatialDefault(),
                  steadyNowMsF());
@@ -1048,6 +1221,17 @@ void SidebarRight::startDismissGroup(const std::string &appName, bool left) {
 void SidebarRight::startClearAllNotifications() {
   if (svc_.notifications.list().empty() || clearingAll_)
     return;
+  if (!vs_.useLiveAnims || !surface_.isCreated()) {
+    vs_.notifGroupExpanded.clear();
+    vs_.notifGroupExpandAnim.clear();
+    vs_.notifItemExpanded.clear();
+    vs_.notifItemExpandAnim.clear();
+    vs_.notifGroupSwipeX.clear();
+    vs_.notifItemDismissX.clear();
+    svc_.notifications.discardAll();
+    requestRedraw();
+    return;
+  }
   clearingAll_ = true;
   clearCascadeAnim_.animateFromTo(0.0, 1.0, motion::spatialDefault(),
                                   steadyNowMsF());
@@ -1163,7 +1347,7 @@ void SidebarRight::handleButton(uint32_t btn, bool pressed, double x,
         } else {
           auto &sa = vs_.notifGroupSwipeX[app];
           sa.setImmediate(dx);
-          sa.animateTo(0.0, motion::pixelSpatialFast(), now);
+          sa.animateTo(0.0, motion::pixelSpatialFast(), nowF);
         }
       } else if (btn == BTN_LEFT && std::abs(x - notifSwipeStartX_) < 8.0 &&
                  std::abs(y - notifSwipeStartY_) < 8.0) {
@@ -1299,6 +1483,10 @@ void SidebarRight::handleButton(uint32_t btn, bool pressed, double x,
       notifSwipeApp_ = hit.strData;
     }
     break;
+  case SrHitKind::NotifItemExpand:
+    if (isLeft)
+      toggleNotifItem(hit.index);
+    break;
   case SrHitKind::NotifClose:
     if (isLeft)
       startDismissNotif(hit.index, false);
@@ -1316,19 +1504,24 @@ void SidebarRight::handleButton(uint32_t btn, bool pressed, double x,
       requestRedraw();
     }
     break;
+  case SrHitKind::NotifSettings:
+    if (isLeft) {
+      launchLogicalSettings("logical-bar");
+    }
+    break;
   case SrHitKind::NotifDnd:
     if (isLeft) {
       svc_.notifications.setSilent(!svc_.notifications.silent());
-      dndBounceAnim_.animateTo(1.0, motion::spatialFast(), now);
-      dndWobbleAnim_.animateFromTo(0.0, 0.0, {420.0, 0.35, 0.001, 0.005}, now,
+      dndBounceAnim_.animateTo(1.0, motion::spatialFast(), nowF);
+      dndWobbleAnim_.animateFromTo(0.0, 0.0, {420.0, 0.35, 0.001, 0.005}, nowF,
                                    8.0);
       requestRedraw();
     }
     break;
   case SrHitKind::NotifClear:
     if (isLeft) {
-      clearBounceAnim_.animateTo(1.0, motion::spatialFast(), now);
-      clearSweepAnim_.animateFromTo(0.0, 1.0, motion::spatialFast(), now);
+      clearBounceAnim_.animateTo(1.0, motion::spatialFast(), nowF);
+      clearSweepAnim_.animateFromTo(0.0, 1.0, motion::spatialFast(), nowF);
       startClearAllNotifications();
     }
     break;
@@ -1492,7 +1685,7 @@ void SidebarRight::handleButton(uint32_t btn, bool pressed, double x,
       SpringSpec rowSpec = motion::spatialDefault();
       for (const auto &ap : svc_.network.state().wifiNetworks) {
         vs_.dialogRowExpandAnim[ap.ssid].animateTo(
-            ap.ssid == nextKey ? 1.0 : 0.0, rowSpec, now);
+            ap.ssid == nextKey ? 1.0 : 0.0, rowSpec, nowF);
       }
       requestRedraw();
     }
@@ -1554,7 +1747,7 @@ void SidebarRight::handleButton(uint32_t btn, bool pressed, double x,
       SpringSpec rowSpec = motion::spatialDefault();
       for (const auto &d : svc_.bluetooth.state().devices) {
         vs_.dialogRowExpandAnim[d.path].animateTo(
-            d.path == nextKey ? 1.0 : 0.0, rowSpec, now);
+            d.path == nextKey ? 1.0 : 0.0, rowSpec, nowF);
       }
       requestRedraw();
     }
@@ -1673,7 +1866,7 @@ void SidebarRight::handleButton(uint32_t btn, bool pressed, double x,
 }
 
 void SidebarRight::handleAxis(double, double dy) {
-  uint64_t now = steadyNowMs();
+  double nowF = steadyNowMsF();
   auto hit = hitTestSidebarRight(vs_, pointerX_, pointerY_);
   if (vs_.editMode && hit.kind == SrHitKind::ToggleTile && hit.index >= 0) {
     editToggleScroll(hit, (dy > 0) ? 1 : -1);
@@ -1684,12 +1877,12 @@ void SidebarRight::handleAxis(double, double dy) {
       vs_.dialogListRect.contains(pointerX_, pointerY_)) {
     double target = std::clamp(dialogScrollAnim_.target() + step, 0.0,
                                vs_.dialogMaxScroll);
-    dialogScrollAnim_.animateTo(target, motion::pixelSmooth(), now);
+    dialogScrollAnim_.animateTo(target, motion::pixelSmooth(), nowF);
     requestRedraw();
   } else if (vs_.notifListRect.contains(pointerX_, pointerY_)) {
     double target = std::clamp(notifScrollAnim_.target() + step, 0.0,
                                vs_.notifMaxScroll);
-    notifScrollAnim_.animateTo(target, motion::pixelSmooth(), now);
+    notifScrollAnim_.animateTo(target, motion::pixelSmooth(), nowF);
     requestRedraw();
   } else if (vs_.bottomTab == 0 &&
              vs_.bottomCardRect.contains(pointerX_, pointerY_)) {
@@ -1699,13 +1892,13 @@ void SidebarRight::handleAxis(double, double dy) {
              vs_.todoListRect.contains(pointerX_, pointerY_)) {
     double target = std::clamp(todoScrollAnim_.target() + step, 0.0,
                                vs_.todoMaxScroll);
-    todoScrollAnim_.animateTo(target, motion::pixelSmooth(), now);
+    todoScrollAnim_.animateTo(target, motion::pixelSmooth(), nowF);
     requestRedraw();
   } else if (vs_.bottomTab == 2 && vs_.timerTab == 1 &&
              vs_.lapListRect.contains(pointerX_, pointerY_)) {
     double target =
         std::clamp(lapScrollAnim_.target() + step, 0.0, vs_.lapMaxScroll);
-    lapScrollAnim_.animateTo(target, motion::pixelSmooth(), now);
+    lapScrollAnim_.animateTo(target, motion::pixelSmooth(), nowF);
     requestRedraw();
   }
 }

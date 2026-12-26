@@ -1148,11 +1148,9 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             il.compactBodyH = std::min(il.fullBodyH, 38.0);
             il.shownBodyH = il.compactBodyH * (1.0 - il.itemExpFrac) +
                             il.fullBodyH * il.itemExpFrac;
-            bool hasActions = !n->actions.empty();
-            il.actionRowH = hasActions ? 30.0 : (30.0 * il.itemExpFrac);
+            il.actionRowH = 0.0;
             double contentH =
-                20.0 + (il.shownBodyH > 0.0 ? (3.0 + il.shownBodyH) : 0.0) +
-                il.actionRowH;
+                20.0 + (il.shownBodyH > 0.0 ? (3.0 + il.shownBodyH) : 0.0);
             il.expandedH =
                 10.0 + std::max(contentH, il.thumb ? 36.0 : 0.0) + 10.0;
             il.collapsedH = (k < 2) ? 19.0 : 0.0;
@@ -1161,7 +1159,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             il.stepAfter =
                 (k + 1 < nItems)
                     ? (((k < 1) ? 3.0 : 0.0) * (1.0 - gl.expFrac) +
-                       2.0 * gl.expFrac)
+                       1.0 * gl.expFrac)
                     : 0.0;
             auto dit = vs.notifItemDismissX.find(n->id);
             il.dismissX =
@@ -1172,7 +1170,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
               itemsCollapsedH += il.collapsedH;
             }
             if (k > 0)
-              itemsExpandedH += 2.0;
+              itemsExpandedH += 1.0;
             itemsExpandedH += il.expandedH;
             gl.items.push_back(il);
           }
@@ -1207,7 +1205,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
           double expContentH =
               22.0 + 4.0 + 20.0 +
               (il.fullBodyH > 0.0 ? (4.0 + il.fullBodyH) : 0.0) +
-              (il.thumb ? 72.0 : 0.0) + 8.0 + 28.0;
+              (il.thumb ? 72.0 : 0.0);
           gl.expH = kCardPad * 2.0 + std::max(kIconSz, expContentH);
           gl.cardH = gl.colH * (1.0 - gl.expFrac) + gl.expH * gl.expFrac;
           gl.items.push_back(il);
@@ -1436,8 +1434,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                     cr, ap.colors.colOutlineVariant.withAlpha(
                             0.22 * gl.expFrac * itemAlpha));
                 cairo_set_line_width(cr, 1.0);
-                cairo_move_to(cr, crRect.x + kCardPad, iy - 1.0);
-                cairo_line_to(cr, crRect.x + crRect.w - kCardPad, iy - 1.0);
+                cairo_move_to(cr, crRect.x + kCardPad, iy - 0.5);
+                cairo_line_to(cr, crRect.x + crRect.w - kCardPad, iy - 0.5);
                 cairo_stroke(cr);
                 cairo_restore(cr);
               }
@@ -1600,113 +1598,6 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                   curY += il.shownBodyH;
                 }
 
-                // Action row (actions + copy, or copy + dismiss when item expanded)
-                double actH = il.actionRowH - 4.0;
-                if (actH > 14.0) {
-                  double actY = curY + 4.0;
-                  double actOp =
-                      eOp * std::clamp((actH - 14.0) / 12.0, 0.0, 1.0);
-                  double copyW = 26.0;
-                  double rightX = rowTx + textColW - copyW;
-                  double ax = rowTx;
-
-                  if (!n.actions.empty()) {
-                    for (const auto &act : n.actions) {
-                      int aAid =
-                          kAnimNotifActionBase + (actionBtnSlot++ % 200);
-                      double tw = ui::measureUiText(cr, act.text,
-                                                    ap.fontFamily.main,
-                                                    kMetaPx, 500)
-                                      .x +
-                                  16.0;
-                      double maxAW = std::max(28.0, rightX - ax - 6.0);
-                      Rect aR{ax, actY, std::min(tw, maxAW), actH};
-                      double aH = vs.hoverAnims.hover(aAid);
-                      double aP = vs.hoverAnims.press(aAid);
-                      Color aBg = stateBg(
-                          ap.colors.colLayer3.withAlpha(0.55),
-                          ap.colors.colLayer2Hover,
-                          ap.colors.colLayer2Active, aH, aP);
-                      lui::drawRoundedRect(cr, aR.x, aR.y, aR.w, aR.h,
-                                           actH * 0.5,
-                                           aBg.withAlpha(aBg.a * actOp));
-                      ui::UiTextOptions ao;
-                      ao.family = ap.fontFamily.main;
-                      ao.sizePx = kMetaPx;
-                      ao.weight = 500;
-                      ao.align = ui::Align::Center;
-                      ao.alpha = actOp;
-                      ui::drawUiText(cr, act.text, ap.colors.colPrimary,
-                                     Rect{aR.x + 6.0, aR.y,
-                                          std::max(10.0, aR.w - 12.0), aR.h},
-                                     ao);
-                      if (gl.expFrac > 0.35) {
-                        pushCardHit(SrHitKind::NotifAction, aR, n.id,
-                                    act.identifier, aAid);
-                      }
-                      ax += aR.w + 6.0;
-                    }
-                  } else {
-                    // Item without app actions expanded: reveal Dismiss pill
-                    int disAid = kAnimNotifCloseBase + (actionBtnSlot++ % 28);
-                    std::string disLbl = "Dismiss";
-                    double dw = ui::measureUiText(cr, disLbl,
-                                                  ap.fontFamily.main, kMetaPx,
-                                                  500)
-                                    .x +
-                                16.0;
-                    Rect disR{ax, actY, std::min(dw, rightX - ax - 6.0), actH};
-                    Color disBg = stateBg(
-                        ap.colors.colLayer3.withAlpha(0.55),
-                        ap.colors.colLayer2Hover, ap.colors.colLayer2Active,
-                        vs.hoverAnims.hover(disAid),
-                        vs.hoverAnims.press(disAid));
-                    lui::drawRoundedRect(cr, disR.x, disR.y, disR.w, disR.h,
-                                         actH * 0.5,
-                                         disBg.withAlpha(disBg.a * actOp));
-                    ui::UiTextOptions dso;
-                    dso.family = ap.fontFamily.main;
-                    dso.sizePx = kMetaPx;
-                    dso.weight = 500;
-                    dso.align = ui::Align::Center;
-                    dso.alpha = actOp;
-                    ui::drawUiText(cr, disLbl, ap.colors.colOnLayer2, disR,
-                                   dso);
-                    if (gl.expFrac > 0.35) {
-                      pushCardHit(SrHitKind::NotifClose, disR, n.id, "",
-                                  disAid);
-                    }
-                  }
-
-                  int cpAid = kAnimNotifCopyBase + (actionBtnSlot++ % 28);
-                  Rect cpR{rightX, actY, copyW, actH};
-                  bool copied = false;
-                  auto cpit = vs.notifCopiedUntilMs.find(n.id);
-                  if (cpit != vs.notifCopiedUntilMs.end() &&
-                      nowMs < cpit->second) {
-                    copied = true;
-                  }
-                  double cpH = vs.hoverAnims.hover(cpAid);
-                  double cpP = vs.hoverAnims.press(cpAid);
-                  if (cpH > 0.01 || cpP > 0.01) {
-                    Color cpBg = stateBg(Color{0, 0, 0, 0},
-                                         ap.colors.colLayer2Hover,
-                                         ap.colors.colLayer2Active, cpH, cpP);
-                    lui::drawRoundedRect(cr, cpR.x, cpR.y, cpR.w, cpR.h,
-                                         actH * 0.5,
-                                         cpBg.withAlpha(cpBg.a * actOp));
-                  }
-                  ui::drawSymbol(
-                      cr, copied ? "inventory" : "content_copy", 15.0,
-                      copied ? ap.colors.colPrimary.withAlpha(actOp)
-                             : ap.colors.colSubtext.withAlpha(actOp),
-                      cpR.x + cpR.w * 0.5, cpR.y + cpR.h * 0.5, 0.0);
-                  if (gl.expFrac > 0.35) {
-                    pushCardHit(SrHitKind::NotifCopy, cpR, n.id,
-                                n.body.empty() ? n.summary : n.body, cpAid);
-                  }
-                }
-
                 // Top-row close and per-item chevron hits sit above the row hit
                 if (gl.expFrac > 0.35) {
                   pushCardHit(SrHitKind::NotifClose, closeR, n.id, "", cAid);
@@ -1778,7 +1669,27 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             // Expanded single-item layout
             if (gl.expFrac > 0.15) {
               double eOp = std::clamp((gl.expFrac - 0.15) / 0.85, 0.0, 1.0);
-              double maxHdrW = std::max(24.0, (expR.x - 8.0) - tx);
+              int cAid = kAnimNotifCloseBase + (actionBtnSlot++ % 28);
+              Rect closeR{expR.x - 4.0 - chevSz, hdrY, chevSz, chevSz};
+              double cH = vs.hoverAnims.hover(cAid);
+              double cP = vs.hoverAnims.press(cAid);
+              if (cH > 0.01 || cP > 0.01) {
+                Color cBg = stateBg(Color{0, 0, 0, 0},
+                                    ap.colors.colLayer2Hover,
+                                    ap.colors.colLayer2Active, cH, cP);
+                lui::drawRoundedRect(cr, closeR.x, closeR.y, closeR.w, closeR.h,
+                                     chevSz * 0.5,
+                                     cBg.withAlpha(cBg.a * eOp));
+              }
+              ui::drawSymbol(cr, "close", 15.0,
+                             ap.colors.colSubtext.withAlpha(eOp),
+                             closeR.x + chevSz * 0.5, closeR.y + chevSz * 0.5,
+                             0.0);
+              if (gl.expFrac > 0.35) {
+                pushCardHit(SrHitKind::NotifClose, closeR, n.id, "", cAid);
+              }
+
+              double maxHdrW = std::max(24.0, (closeR.x - 8.0) - tx);
               double appAvail = std::max(16.0, maxHdrW - timeW);
               double appW =
                   std::min(appAvail, ui::measureUiText(cr, gl.g.appName,
@@ -1832,85 +1743,6 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                 drawRoundedThumbnail(cr, il.thumb,
                                      Rect{tx, curY, 64.0, 64.0}, 10.0, eOp);
                 curY += 64.0;
-              }
-
-              curY += 8.0;
-              double actH = 28.0;
-              double iconBtnW = 28.0;
-              double rx = tx + textColW - iconBtnW;
-              int cpAid = kAnimNotifCopyBase + (actionBtnSlot++ % 28);
-              Rect cpR{rx, curY, iconBtnW, actH};
-              bool copied = false;
-              auto cpit = vs.notifCopiedUntilMs.find(n.id);
-              if (cpit != vs.notifCopiedUntilMs.end() && nowMs < cpit->second)
-                copied = true;
-              double cpH = vs.hoverAnims.hover(cpAid);
-              double cpP = vs.hoverAnims.press(cpAid);
-              if (cpH > 0.01 || cpP > 0.01) {
-                Color cpBg = stateBg(Color{0, 0, 0, 0},
-                                     ap.colors.colLayer2Hover,
-                                     ap.colors.colLayer2Active, cpH, cpP);
-                lui::drawRoundedRect(cr, cpR.x, cpR.y, cpR.w, cpR.h, actH * 0.5,
-                                     cpBg.withAlpha(cpBg.a * eOp));
-              }
-              ui::drawSymbol(cr, copied ? "inventory" : "content_copy", 16.0,
-                             copied ? ap.colors.colPrimary.withAlpha(eOp)
-                                    : ap.colors.colSubtext.withAlpha(eOp),
-                             cpR.x + cpR.w * 0.5, cpR.y + actH * 0.5, 0.0);
-
-              rx -= (iconBtnW + 4.0);
-              int cAid = kAnimNotifCloseBase + (actionBtnSlot++ % 28);
-              Rect cR{rx, curY, iconBtnW, actH};
-              double cH = vs.hoverAnims.hover(cAid);
-              double cP = vs.hoverAnims.press(cAid);
-              if (cH > 0.01 || cP > 0.01) {
-                Color cBg = stateBg(Color{0, 0, 0, 0},
-                                    ap.colors.colLayer2Hover,
-                                    ap.colors.colLayer2Active, cH, cP);
-                lui::drawRoundedRect(cr, cR.x, cR.y, cR.w, cR.h, actH * 0.5,
-                                     cBg.withAlpha(cBg.a * eOp));
-              }
-              ui::drawSymbol(cr, "close", 17.0,
-                             ap.colors.colSubtext.withAlpha(eOp),
-                             cR.x + cR.w * 0.5, cR.y + actH * 0.5, 0.0);
-
-              double ax = tx;
-              for (const auto &act : n.actions) {
-                int aAid = kAnimNotifActionBase + (actionBtnSlot++ % 200);
-                double tw = ui::measureUiText(cr, act.text, ap.fontFamily.main,
-                                              kMetaPx, 500)
-                                .x +
-                            16.0;
-                double maxAW = std::max(28.0, cR.x - ax - 6.0);
-                Rect aR{ax, curY, std::min(tw, maxAW), actH};
-                double aH = vs.hoverAnims.hover(aAid);
-                double aP = vs.hoverAnims.press(aAid);
-                Color aBg = stateBg(ap.colors.colLayer3.withAlpha(0.55),
-                                    ap.colors.colLayer2Hover,
-                                    ap.colors.colLayer2Active, aH, aP);
-                lui::drawRoundedRect(cr, aR.x, aR.y, aR.w, aR.h, actH * 0.5,
-                                     aBg.withAlpha(aBg.a * eOp));
-                ui::UiTextOptions ao;
-                ao.family = ap.fontFamily.main;
-                ao.sizePx = kMetaPx;
-                ao.weight = 500;
-                ao.align = ui::Align::Center;
-                ao.alpha = eOp;
-                ui::drawUiText(cr, act.text, ap.colors.colPrimary,
-                               Rect{aR.x + 6.0, aR.y,
-                                    std::max(10.0, aR.w - 12.0), actH},
-                               ao);
-                if (gl.expFrac > 0.35) {
-                  pushCardHit(SrHitKind::NotifAction, aR, n.id, act.identifier,
-                              aAid);
-                }
-                ax += aR.w + 6.0;
-              }
-
-              if (gl.expFrac > 0.35) {
-                pushCardHit(SrHitKind::NotifClose, cR, n.id, "", cAid);
-                pushCardHit(SrHitKind::NotifCopy, cpR, n.id,
-                            n.body.empty() ? n.summary : n.body, cpAid);
               }
             }
 

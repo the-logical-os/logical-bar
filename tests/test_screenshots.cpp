@@ -2870,7 +2870,8 @@ void testSidebarRightNotificationInteractions() {
         findHit(lbar::sr::SrHitKind::NotifGroupCard, "AliExpress");
     CHECK(aliCardExp.rect.h > aliCardCol.rect.h + 40.0);
 
-    // All inner controls for item 101 must exist strictly inside list & AliExpress card
+    // Inner controls for item 101 must exist strictly inside list & AliExpress card
+    // (no action pills or standalone copy-icon column)
     auto item101Exp =
         findHit(lbar::sr::SrHitKind::NotifItemExpand, "", 101);
     auto item101Close = findHit(lbar::sr::SrHitKind::NotifClose, "", 101);
@@ -2879,13 +2880,11 @@ void testSidebarRightNotificationInteractions() {
     auto item101Copy = findHit(lbar::sr::SrHitKind::NotifCopy, "", 101);
     CHECK(item101Exp.kind == lbar::sr::SrHitKind::NotifItemExpand);
     CHECK(item101Close.kind == lbar::sr::SrHitKind::NotifClose);
-    CHECK(item101Act.kind == lbar::sr::SrHitKind::NotifAction);
-    CHECK(item101Copy.kind == lbar::sr::SrHitKind::NotifCopy);
+    CHECK(item101Act.kind == lbar::sr::SrHitKind::None);
+    CHECK(item101Copy.kind == lbar::sr::SrHitKind::None);
     CHECK(rectContainsRect(vs.notifListRect, item101Exp.rect));
     CHECK(rectContainsRect(aliCardExp.rect, item101Exp.rect));
     CHECK(rectContainsRect(aliCardExp.rect, item101Close.rect));
-    CHECK(rectContainsRect(aliCardExp.rect, item101Act.rect));
-    CHECK(rectContainsRect(aliCardExp.rect, item101Copy.rect));
 
     // Clicking inner item expand toggles item 101 WITHOUT collapsing AliExpress
     double cardHBeforeItem = aliCardExp.rect.h;
@@ -2923,10 +2922,10 @@ void testSidebarRightNotificationInteractions() {
       renderOnce();
     }
 
-    // Clicking NotifAction fires invokeAction (discards item 101)
-    item101Act = findHit(lbar::sr::SrHitKind::NotifAction, "reply", 101);
-    CHECK(item101Act.kind == lbar::sr::SrHitKind::NotifAction);
-    clickRect(item101Act.rect);
+    // Clicking NotifClose dismisses item 101 while keeping item 102 and 103
+    item101Close = findHit(lbar::sr::SrHitKind::NotifClose, "", 101);
+    CHECK(item101Close.kind == lbar::sr::SrHitKind::NotifClose);
+    clickRect(item101Close.rect);
     renderOnce();
     CHECK(svc.notifications.list().size() == 6);
 
@@ -2961,7 +2960,7 @@ void testSidebarRightNotificationInteractions() {
                        .rect.h -
                    gmailColH) < 1.0);
 
-    // Expand single-item multi-line Notes notification and verify unclipped controls
+    // Expand single-item multi-line Notes notification and verify unclipped header close control
     auto notesExp = findHit(lbar::sr::SrHitKind::NotifGroupExpand, "Notes");
     CHECK(notesExp.kind == lbar::sr::SrHitKind::NotifGroupExpand);
     clickRect(notesExp.rect);
@@ -2971,11 +2970,9 @@ void testSidebarRightNotificationInteractions() {
     auto notesAct = findHit(lbar::sr::SrHitKind::NotifAction, "open", 301);
     auto notesCopy = findHit(lbar::sr::SrHitKind::NotifCopy, "", 301);
     auto notesClose = findHit(lbar::sr::SrHitKind::NotifClose, "", 301);
-    CHECK(notesAct.kind == lbar::sr::SrHitKind::NotifAction);
-    CHECK(notesCopy.kind == lbar::sr::SrHitKind::NotifCopy);
+    CHECK(notesAct.kind == lbar::sr::SrHitKind::None);
+    CHECK(notesCopy.kind == lbar::sr::SrHitKind::None);
     CHECK(notesClose.kind == lbar::sr::SrHitKind::NotifClose);
-    CHECK(rectContainsRect(notesCardExp.rect, notesAct.rect));
-    CHECK(rectContainsRect(notesCardExp.rect, notesCopy.rect));
     CHECK(rectContainsRect(notesCardExp.rect, notesClose.rect));
 
     // Clicking DND toggles silent state false -> true -> false

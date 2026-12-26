@@ -1224,7 +1224,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
           double colContentH = 20.0 + (n->body.empty() ? 0.0 : 21.0);
           gl.colH = kCardPad * 2.0 + std::max(kIconSz, colContentH);
           double expContentH =
-              22.0 + 4.0 + 20.0 +
+              24.0 + 20.0 +
               (il.fullBodyH > 0.0 ? (4.0 + il.fullBodyH) : 0.0) +
               (il.thumb ? 72.0 : 0.0) + il.actionRowH;
           gl.expH = 12.0 * 2.0 + std::max(kIconSz, expContentH);
@@ -1374,7 +1374,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
 
           double tx = crRect.x + kTxOff;
           double hdrY = crRect.y + (multi ? (kCardPad * (1.0 - gl.expFrac))
-                                          : kCardPad);
+                                          : (kCardPad * (1.0 - gl.expFrac) +
+                                             12.0 * gl.expFrac));
 
           std::string timeStr =
               (gl.g.latestTimeMs > 0)
@@ -1725,54 +1726,38 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                            ap.colors.colOnLayer2, expR.x + chevSz * 0.5,
                            expR.y + chevSz * 0.5, 0.0, -1, gl.expFrac * kPi);
 
-            // Collapsed single-item layout
-            if (gl.expFrac < 0.65) {
-              double colOp = std::clamp(1.0 - gl.expFrac / 0.65, 0.0, 1.0);
-              double availW = std::max(40.0, (expR.x - 8.0) - tx);
-              if (il.thumb) {
-                Rect thumbR{expR.x - 8.0 - 36.0,
-                            crRect.y + (gl.colH - 36.0) * 0.5, 36.0, 36.0};
-                drawRoundedThumbnail(cr, il.thumb, thumbR, 8.0, colOp);
-                availW = std::max(40.0, (thumbR.x - 8.0) - tx);
-              }
-              double sumAvail = std::max(16.0, availW - timeW);
-              double sumW =
-                  std::min(sumAvail, ui::measureUiText(cr, n.summary,
-                                                       ap.fontFamily.main,
-                                                       kTitlePx, 600)
-                                             .x +
-                                         2.0);
-              ui::UiTextOptions so;
-              so.family = ap.fontFamily.main;
-              so.sizePx = kTitlePx;
-              so.weight = 600;
-              so.alpha = colOp;
-              ui::drawUiText(cr, n.summary, ap.colors.colOnLayer2,
-                             Rect{tx, hdrY, sumW, 20.0}, so);
-              ui::UiTextOptions to;
-              to.family = ap.fontFamily.main;
-              to.sizePx = kMetaPx;
-              to.weight = 400;
-              to.alpha = colOp;
-              ui::drawUiText(cr, dotTime, ap.colors.colSubtext,
-                             Rect{tx + sumW, hdrY, timeW, 20.0}, to);
-              if (!n.body.empty()) {
-                ui::UiTextOptions bo;
-                bo.family = ap.fontFamily.main;
-                bo.sizePx = kBodyPx;
-                bo.weight = 400;
-                bo.alpha = colOp;
-                ui::drawUiText(cr, flattenPreviewText(n.body),
-                               ap.colors.colSubtext,
-                               Rect{tx, hdrY + 21.0, availW, 18.0}, bo);
-              }
+            // Smoothly animated single-item metadata shift driven by gl.expFrac (0.0 -> 1.0)
+            double colAvailW = std::max(40.0, (expR.x - 8.0) - tx);
+            if (il.thumb && gl.expFrac < 0.65) {
+              double colThumbOp = std::clamp(1.0 - gl.expFrac / 0.65, 0.0, 1.0);
+              Rect thumbR{expR.x - 8.0 - 36.0,
+                          crRect.y + (gl.colH - 36.0) * 0.5, 36.0, 36.0};
+              drawRoundedThumbnail(cr, il.thumb, thumbR, 8.0, colThumbOp);
+              colAvailW = std::max(40.0, (thumbR.x - 8.0) - tx);
             }
 
-            // Expanded single-item layout
+            double metaShift = 24.0 * gl.expFrac;
+            double colSumAvail = std::max(16.0, colAvailW - timeW);
+            double colSumW =
+                std::min(colSumAvail, ui::measureUiText(cr, n.summary,
+                                                        ap.fontFamily.main,
+                                                        kTitlePx, 600)
+                                              .x +
+                                          2.0);
+            double titleW =
+                colSumW * (1.0 - gl.expFrac) + textColW * gl.expFrac;
+            double titleY = hdrY + metaShift;
+            ui::UiTextOptions so;
+            so.family = ap.fontFamily.main;
+            so.sizePx = kTitlePx;
+            so.weight = 600;
+            ui::drawUiText(cr, n.summary, ap.colors.colOnLayer2,
+                           Rect{tx, titleY, titleW, 20.0}, so);
+
+            int cAid = kAnimNotifCloseBase + (actionBtnSlot++ % 28);
+            Rect closeR{expR.x - 4.0 - chevSz, hdrY, chevSz, chevSz};
             if (gl.expFrac > 0.15) {
-              double eOp = std::clamp((gl.expFrac - 0.15) / 0.85, 0.0, 1.0);
-              int cAid = kAnimNotifCloseBase + (actionBtnSlot++ % 28);
-              Rect closeR{expR.x - 4.0 - chevSz, hdrY, chevSz, chevSz};
+              double cOp = std::clamp((gl.expFrac - 0.15) / 0.85, 0.0, 1.0);
               double cH = vs.hoverAnims.hover(cAid);
               double cP = vs.hoverAnims.press(cAid);
               if (cH > 0.01 || cP > 0.01) {
@@ -1781,65 +1766,53 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                                     ap.colors.colLayer2Active, cH, cP);
                 lui::drawRoundedRect(cr, closeR.x, closeR.y, closeR.w, closeR.h,
                                      chevSz * 0.5,
-                                     cBg.withAlpha(cBg.a * eOp));
+                                     cBg.withAlpha(cBg.a * cOp));
               }
               ui::drawSymbol(cr, "close", 15.0,
-                             ap.colors.colSubtext.withAlpha(eOp),
+                             ap.colors.colSubtext.withAlpha(cOp),
                              closeR.x + chevSz * 0.5, closeR.y + chevSz * 0.5,
                              0.0);
               if (gl.expFrac > 0.35) {
                 pushCardHit(SrHitKind::NotifClose, closeR, n.id, "", cAid);
               }
+            }
 
-              double maxHdrW = std::max(24.0, (closeR.x - 8.0) - tx);
-              double appAvail = std::max(16.0, maxHdrW - timeW);
-              double appW =
-                  std::min(appAvail, ui::measureUiText(cr, gl.g.appName,
-                                                       ap.fontFamily.main,
-                                                       kMetaPx, 500)
-                                             .x +
-                                         2.0);
-              ui::UiTextOptions hOpts;
-              hOpts.family = ap.fontFamily.main;
-              hOpts.sizePx = kMetaPx;
-              hOpts.weight = 500;
-              hOpts.alpha = eOp;
-              ui::drawUiText(cr, gl.g.appName, ap.colors.colSubtext,
-                             Rect{tx, hdrY, appW, 22.0}, hOpts);
-              ui::UiTextOptions tOpts;
-              tOpts.family = ap.fontFamily.main;
-              tOpts.sizePx = kMetaPx;
-              tOpts.weight = 400;
-              tOpts.alpha = eOp;
-              ui::drawUiText(cr, dotTime, ap.colors.colSubtext,
-                             Rect{tx + appW, hdrY, timeW, 22.0}, tOpts);
+            double maxHdrW = std::max(24.0, (closeR.x - 8.0) - tx);
+            std::string metaText =
+                (gl.expFrac < 0.5) ? dotTime : (gl.g.appName + dotTime);
+            double metaX = (tx + colSumW) * (1.0 - gl.expFrac) + tx * gl.expFrac;
+            double metaW =
+                timeW * (1.0 - gl.expFrac) + maxHdrW * gl.expFrac;
+            ui::UiTextOptions tOpts;
+            tOpts.family = ap.fontFamily.main;
+            tOpts.sizePx = kMetaPx;
+            tOpts.weight = (gl.expFrac < 0.5) ? 400 : 500;
+            ui::drawUiText(cr, metaText, ap.colors.colSubtext,
+                           Rect{metaX, hdrY, std::max(16.0, metaW), 20.0},
+                           tOpts);
 
-              double curY = hdrY + 22.0 + 4.0;
-              ui::UiTextOptions so;
-              so.family = ap.fontFamily.main;
-              so.sizePx = kTitlePx;
-              so.weight = 600;
-              so.alpha = eOp;
-              ui::drawUiText(cr, n.summary, ap.colors.colOnLayer2,
-                             Rect{tx, curY, textColW, 20.0}, so);
-              curY += 20.0;
+            double curY = hdrY + metaShift + 20.0;
+            if (!n.body.empty() && il.shownBodyH > 0.0) {
+              curY += 1.0 + 3.0 * gl.expFrac;
+              double bodyW =
+                  colAvailW * (1.0 - gl.expFrac) + textColW * gl.expFrac;
+              ui::UiTextOptions bo;
+              bo.family = ap.fontFamily.main;
+              bo.sizePx = kBodyPx;
+              bo.weight = 400;
+              bo.wrap = (gl.expFrac > 0.15);
+              bo.maxLines = (gl.expFrac > 0.3) ? 10 : 1;
+              bo.elideRight = true;
+              ui::drawUiText(cr,
+                             (gl.expFrac > 0.15) ? n.body
+                                                 : flattenPreviewText(n.body),
+                             ap.colors.colSubtext,
+                             Rect{tx, curY, bodyW, il.shownBodyH + 2.0}, bo);
+              curY += il.shownBodyH;
+            }
 
-              if (!n.body.empty() && il.fullBodyH > 0.0) {
-                curY += 4.0;
-                ui::UiTextOptions bo;
-                bo.family = ap.fontFamily.main;
-                bo.sizePx = kBodyPx;
-                bo.weight = 400;
-                bo.wrap = true;
-                bo.maxLines = 10;
-                bo.elideRight = true;
-                bo.alpha = eOp;
-                ui::drawUiText(cr, n.body, ap.colors.colSubtext,
-                               Rect{tx, curY, textColW, il.fullBodyH + 2.0},
-                               bo);
-                curY += il.fullBodyH;
-              }
-
+            if (gl.expFrac > 0.15) {
+              double eOp = std::clamp((gl.expFrac - 0.15) / 0.85, 0.0, 1.0);
               if (il.thumb) {
                 curY += 8.0;
                 drawRoundedThumbnail(cr, il.thumb,

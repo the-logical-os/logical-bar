@@ -1191,6 +1191,12 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
           ItemLayout il;
           il.entry = n;
           il.thumb = loadNotifImage(svc.icons, n->image, 64);
+          for (const auto &a : n->actions) {
+            std::string lowId = toLowerCopy(a.identifier);
+            std::string lowTxt = toLowerCopy(a.text);
+            if (!a.text.empty() && lowId != "default" && lowTxt != "default")
+              il.realActions.push_back(&a);
+          }
           il.fullBodyH =
               n->body.empty()
                   ? 0.0
@@ -1202,6 +1208,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
           il.compactBodyH = n->body.empty() ? 0.0 : 18.0;
           il.shownBodyH = il.compactBodyH * (1.0 - gl.expFrac) +
                           il.fullBodyH * gl.expFrac;
+          il.actionRowH = 32.0 * gl.expFrac;
           auto dit = vs.notifItemDismissX.find(n->id);
           il.dismissX =
               (dit != vs.notifItemDismissX.end()) ? dit->second.value() : 0.0;
@@ -1214,7 +1221,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
           double expContentH =
               22.0 + 4.0 + 20.0 +
               (il.fullBodyH > 0.0 ? (4.0 + il.fullBodyH) : 0.0) +
-              (il.thumb ? 72.0 : 0.0);
+              (il.thumb ? 72.0 : 0.0) + il.actionRowH;
           gl.expH = kCardPad * 2.0 + std::max(kIconSz, expContentH);
           gl.cardH = gl.colH * (1.0 - gl.expFrac) + gl.expH * gl.expFrac;
           gl.items.push_back(il);
@@ -1297,7 +1304,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             }
           }
           bool multi = (gl.g.items.size() > 1);
-          Color cardSurface = ap.m3.m3surfaceContainerHigh;
+          Color cardSurface = ap.colors.colSurfaceContainer;
           Color cardBg = hasCrit ? Color::mix(ap.colors.colErrorContainer,
                                               cardSurface, 0.35)
                                  : cardSurface;
@@ -1836,6 +1843,63 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                 drawRoundedThumbnail(cr, il.thumb,
                                      Rect{tx, curY, 64.0, 64.0}, 10.0, eOp);
                 curY += 64.0;
+              }
+
+              // Clean flat primary text action buttons (matching expanded multi-item rows)
+              if (il.actionRowH > 16.0) {
+                double actH = std::max(22.0, il.actionRowH - 6.0);
+                double actY = curY + 5.0;
+                double actOp =
+                    eOp * std::clamp((il.actionRowH - 16.0) / 14.0, 0.0, 1.0);
+                double actFontPx = kMetaPx + 1.5;
+                double ax = tx;
+                auto drawTextBtn = [&](const std::string &lbl, SrHitKind kind,
+                                       const std::string &data, int aid,
+                                       const Color &fg) {
+                  double tw = ui::measureUiText(cr, lbl, ap.fontFamily.main,
+                                                actFontPx, 600)
+                                  .x;
+                  double maxAW = std::max(24.0, (tx + textColW) - ax);
+                  Rect aR{ax, actY, std::min(tw, maxAW), actH};
+                  double aH = vs.hoverAnims.hover(aid);
+                  double aP = vs.hoverAnims.press(aid);
+                  if (aH > 0.01 || aP > 0.01) {
+                    Color aBg = stateBg(Color{0, 0, 0, 0},
+                                        ap.colors.colLayer2Hover,
+                                        ap.colors.colLayer2Active, aH, aP);
+                    lui::drawRoundedRect(cr, aR.x, aR.y, aR.w, aR.h, 0.0,
+                                         aBg.withAlpha(aBg.a * actOp));
+                  }
+                  ui::UiTextOptions ao;
+                  ao.family = ap.fontFamily.main;
+                  ao.sizePx = actFontPx;
+                  ao.weight = 600;
+                  ao.align = ui::Align::Left;
+                  ao.alpha = actOp;
+                  ui::drawUiText(cr, lbl, fg, aR, ao);
+                  if (gl.expFrac > 0.35) {
+                    pushCardHit(kind, aR, n.id, data, aid);
+                  }
+                  ax += aR.w + 14.0;
+                };
+                for (const auto *act : il.realActions) {
+                  int aAid = kAnimNotifActionBase + (actionBtnSlot++ % 200);
+                  drawTextBtn(act->text, SrHitKind::NotifAction,
+                              act->identifier, aAid, ap.colors.colPrimary);
+                }
+                int cpAid = kAnimNotifCopyBase + (actionBtnSlot++ % 28);
+                bool copied = false;
+                auto cpit = vs.notifCopiedUntilMs.find(n.id);
+                if (cpit != vs.notifCopiedUntilMs.end() &&
+                    nowMs < cpit->second) {
+                  copied = true;
+                }
+                drawTextBtn(copied ? "Copied" : "Copy", SrHitKind::NotifCopy,
+                            n.body.empty() ? n.summary : n.body, cpAid,
+                            ap.colors.colPrimary);
+                int disAid = kAnimNotifCloseBase + (actionBtnSlot++ % 28);
+                drawTextBtn("Dismiss", SrHitKind::NotifClose, "", disAid,
+                            ap.colors.colPrimary);
               }
             }
 

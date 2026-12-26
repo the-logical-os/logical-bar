@@ -2976,9 +2976,11 @@ void testSidebarRightNotificationInteractions() {
     auto notesAct = findHit(lbar::sr::SrHitKind::NotifAction, "open", 301);
     auto notesCopy = findHit(lbar::sr::SrHitKind::NotifCopy, "", 301);
     auto notesClose = findHit(lbar::sr::SrHitKind::NotifClose, "", 301);
-    CHECK(notesAct.kind == lbar::sr::SrHitKind::None);
-    CHECK(notesCopy.kind == lbar::sr::SrHitKind::None);
+    CHECK(notesAct.kind == lbar::sr::SrHitKind::NotifAction);
+    CHECK(notesCopy.kind == lbar::sr::SrHitKind::NotifCopy);
     CHECK(notesClose.kind == lbar::sr::SrHitKind::NotifClose);
+    CHECK(rectContainsRect(notesCardExp.rect, notesAct.rect));
+    CHECK(rectContainsRect(notesCardExp.rect, notesCopy.rect));
     CHECK(rectContainsRect(notesCardExp.rect, notesClose.rect));
 
     // Clicking DND toggles silent state false -> true -> false

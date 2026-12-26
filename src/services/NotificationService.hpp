@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace lbar {
@@ -59,9 +60,19 @@ public:
   std::function<void()> onChanged;
 
 private:
+  static constexpr size_t kMaxDismissedKeys = 512;
+  static std::string entryKey(const NotificationEntry &n);
+  void loadClearedState();
+  void saveClearedState() const;
+  bool recordDismissed(const NotificationEntry &n);
+  void writeFile();
+
   std::string dirPath_;
   std::string filePath_;
+  std::string clearedFilePath_;
   std::vector<NotificationEntry> list_;
+  std::unordered_set<std::string> dismissedKeys_;
+  std::vector<std::string> dismissedOrder_;
   bool silent_ = false;
   int unread_ = 0;
   int inotifyFd_ = -1;

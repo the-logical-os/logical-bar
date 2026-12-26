@@ -2523,6 +2523,95 @@ void testAsyncMediaAndSpectrum() {
   std::cout << "[PASS] testAsyncMediaAndSpectrum\n";
 }
 
+void testNotificationClearPersistence() {
+  namespace fs = std::filesystem;
+  const char *origXdg = std::getenv("XDG_CACHE_HOME");
+  std::string savedXdg = origXdg ? origXdg : "";
+  bool hadXdg = (origXdg != nullptr);
+
+  fs::path tmpRoot =
+      fs::temp_directory_path() /
+      ("lbar_notif_test_" + std::to_string(getpid()));
+  std::error_code ec;
+  fs::remove_all(tmpRoot, ec);
+  fs::create_directories(tmpRoot / "notifications", ec);
+  setenv("XDG_CACHE_HOME", tmpRoot.c_str(), 1);
+
+  fs::path notifFile = tmpRoot / "notifications" / "notifications.json";
+  auto writeJson = [&](const std::string &content) {
+    std::ofstream out(notifFile);
+    out << content;
+    out.flush();
+    CHECK(out.good());
+  };
+
+  {
+    lbar::NotificationService ns;
+    // 1. Add initial notifications
+    writeJson(R"([
+      {"notificationId": 1, "appName": "AppA", "summary": "First", "body": "Body 1", "time": 1000},
+      {"notificationId": 2, "appName": "AppB", "summary": "Second", "body": "Body 2", "time": 2000}
+    ])");
+    ns.reload();
+    CHECK(ns.list().size() == 2);
+
+    // 2. Clear all
+    ns.discardAll();
+    CHECK(ns.list().empty());
+    CHECK(ns.unread() == 0);
+
+    // 3. Simulate external writer appending 1 new notification to its stale history
+    writeJson(R"([
+      {"notificationId": 1, "appName": "AppA", "summary": "First", "body": "Body 1", "time": 1000},
+      {"notificationId": 2, "appName": "AppB", "summary": "Second", "body": "Body 2", "time": 2000},
+      {"notificationId": 3, "appName": "AppC", "summary": "Third", "body": "Body 3", "time": 3000}
+    ])");
+    ns.reload();
+    CHECK(ns.list().size() == 1);
+    CHECK(ns.list()[0].id == 3);
+    CHECK(ns.list()[0].summary == "Third");
+
+    // Verify notifications.json on disk was also cleaned to only the 1 new notification
+    std::ifstream in(notifFile);
+    std::string diskContent((std::istreambuf_iterator<char>(in)),
+                            std::istreambuf_iterator<char>());
+    CHECK(diskContent.find("First") == std::string::npos);
+    CHECK(diskContent.find("Second") == std::string::npos);
+    CHECK(diskContent.find("Third") != std::string::npos);
+  }
+
+  // 4. Verify persistence across NotificationService restart
+  {
+    lbar::NotificationService ns2;
+    writeJson(R"([
+      {"notificationId": 1, "appName": "AppA", "summary": "First", "body": "Body 1", "time": 1000},
+      {"notificationId": 2, "appName": "AppB", "summary": "Second", "body": "Body 2", "time": 2000},
+      {"notificationId": 3, "appName": "AppC", "summary": "Third", "body": "Body 3", "time": 3000}
+    ])");
+    ns2.reload();
+    CHECK(ns2.list().size() == 1);
+    CHECK(ns2.list()[0].id == 3);
+
+    // Also verify single discard stays gone across stale rewrite
+    ns2.discard(3);
+    CHECK(ns2.list().empty());
+    writeJson(R"([
+      {"notificationId": 3, "appName": "AppC", "summary": "Third", "body": "Body 3", "time": 3000},
+      {"notificationId": 4, "appName": "AppD", "summary": "Fourth", "body": "Body 4", "time": 4000}
+    ])");
+    ns2.reload();
+    CHECK(ns2.list().size() == 1);
+    CHECK(ns2.list()[0].id == 4);
+  }
+
+  if (hadXdg)
+    setenv("XDG_CACHE_HOME", savedXdg.c_str(), 1);
+  else
+    unsetenv("XDG_CACHE_HOME");
+  fs::remove_all(tmpRoot, ec);
+  std::cout << "[PASS] testNotificationClearPersistence\n";
+}
+
 } // namespace
 
 int main() {
@@ -2538,6 +2627,7 @@ int main() {
   testQuickTileSpringSmoothness();
   testLogicalSettingsLaunchAndSidebarClicks();
   testAsyncMediaAndSpectrum();
+  testNotificationClearPersistence();
   lbar::ui::clearPrimitiveCaches();
   std::cout << "ALL TESTS PASSED\n";
   return 0;

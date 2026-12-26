@@ -23,6 +23,83 @@ NotificationService::NotificationService() {
     dirPath_ = cacheDir() + "/notifications";
   }
   filePath_ = dirPath_ + "/notifications.json";
+  clearedFilePath_ = dirPath_ + "/notifications.cleared.json";
+  loadClearedState();
+}
+
+std::string NotificationService::entryKey(const NotificationEntry &n) {
+  std::string key;
+  key.reserve(64 + n.appName.size() + n.summary.size() + n.body.size());
+  key += std::to_string(n.id);
+  key.push_back('\x1f');
+  key += std::to_string(n.timeMs);
+  key.push_back('\x1f');
+  key += n.appName;
+  key.push_back('\x1f');
+  key += n.summary;
+  key.push_back('\x1f');
+  key += n.body;
+  return key;
+}
+
+void NotificationService::loadClearedState() {
+  dismissedKeys_.clear();
+  dismissedOrder_.clear();
+  std::ifstream f(clearedFilePath_);
+  if (!f.is_open())
+    return;
+  try {
+    json j = json::parse(f);
+    if (!j.is_object())
+      return;
+    if (j.contains("dismissed") && j["dismissed"].is_array()) {
+      for (const auto &el : j["dismissed"]) {
+        if (!el.is_string())
+          continue;
+        std::string key = el.get<std::string>();
+        if (dismissedKeys_.insert(key).second) {
+          dismissedOrder_.push_back(std::move(key));
+        }
+      }
+      while (dismissedOrder_.size() > kMaxDismissedKeys) {
+        dismissedKeys_.erase(dismissedOrder_.front());
+        dismissedOrder_.erase(dismissedOrder_.begin());
+      }
+    }
+  } catch (...) {
+  }
+}
+
+void NotificationService::saveClearedState() const {
+  std::error_code ec;
+  fs::create_directories(dirPath_, ec);
+  json j = {{"dismissed", dismissedOrder_}};
+  std::string tmp = clearedFilePath_ + ".lbar.tmp";
+  {
+    std::ofstream out(tmp);
+    if (!out.is_open())
+      return;
+    out << j.dump() << "\n";
+    out.flush();
+    if (!out.good()) {
+      out.close();
+      fs::remove(tmp, ec);
+      return;
+    }
+  }
+  fs::rename(tmp, clearedFilePath_, ec);
+}
+
+bool NotificationService::recordDismissed(const NotificationEntry &n) {
+  std::string key = entryKey(n);
+  if (!dismissedKeys_.insert(key).second)
+    return false;
+  dismissedOrder_.push_back(std::move(key));
+  while (dismissedOrder_.size() > kMaxDismissedKeys) {
+    dismissedKeys_.erase(dismissedOrder_.front());
+    dismissedOrder_.erase(dismissedOrder_.begin());
+  }
+  return true;
 }
 
 NotificationService::~NotificationService() {
@@ -93,6 +170,7 @@ void NotificationService::reload() {
     if (!j.is_array())
       return;
     list_.clear();
+    size_t skippedDismissed = 0;
     for (const auto &el : j) {
       if (!el.is_object())
         continue;
@@ -113,13 +191,20 @@ void NotificationService::reload() {
           }
         }
       }
+      if (dismissedKeys_.count(entryKey(n)) > 0) {
+        ++skippedDismissed;
+        continue;
+      }
       list_.push_back(std::move(n));
+    }
+    if (skippedDismissed > 0) {
+      writeFile();
     }
   } catch (...) {
   }
 }
 
-void NotificationService::save() {
+void NotificationService::writeFile() {
   std::error_code ec;
   fs::create_directories(dirPath_, ec);
   json j = json::array();
@@ -155,6 +240,10 @@ void NotificationService::save() {
     }
   }
   fs::rename(tmp, filePath_, ec);
+}
+
+void NotificationService::save() {
+  writeFile();
   if (onChanged)
     onChanged();
 }
@@ -194,17 +283,31 @@ void NotificationService::markAllRead() {
 }
 
 void NotificationService::discard(int id) {
+  bool anyRecorded = false;
+  for (const auto &n : list_) {
+    if (n.id == id && recordDismissed(n))
+      anyRecorded = true;
+  }
   list_.erase(std::remove_if(list_.begin(), list_.end(),
                              [id](const NotificationEntry &n) {
                                return n.id == id;
                              }),
               list_.end());
+  if (anyRecorded)
+    saveClearedState();
   save();
 }
 
 void NotificationService::discardAll() {
+  bool anyRecorded = false;
+  for (const auto &n : list_) {
+    if (recordDismissed(n))
+      anyRecorded = true;
+  }
   list_.clear();
   unread_ = 0;
+  if (anyRecorded)
+    saveClearedState();
   save();
 }
 

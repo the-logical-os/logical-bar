@@ -2839,13 +2839,10 @@ void testSidebarRightNotificationInteractions() {
     CHECK(bodyHit.strData == "network");
 
     // Verify footer buttons exist strictly below notifListRect
-    auto setH = findHit(lbar::sr::SrHitKind::NotifSettings);
     auto clrH = findHit(lbar::sr::SrHitKind::NotifClear);
     auto dndH = findHit(lbar::sr::SrHitKind::NotifDnd);
-    CHECK(setH.kind == lbar::sr::SrHitKind::NotifSettings);
     CHECK(clrH.kind == lbar::sr::SrHitKind::NotifClear);
     CHECK(dndH.kind == lbar::sr::SrHitKind::NotifDnd);
-    CHECK(setH.rect.y >= vs.notifListRect.y + vs.notifListRect.h);
     CHECK(clrH.rect.y >= vs.notifListRect.y + vs.notifListRect.h);
     CHECK(dndH.rect.y >= vs.notifListRect.y + vs.notifListRect.h);
 

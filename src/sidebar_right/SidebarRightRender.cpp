@@ -1936,59 +1936,66 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
     cairo_restore(cr);
   }
 
-  // Bottom M3 footer row: circular Settings/History | wide "Clear all" pill | circular DND/mute
+  // Bottom ButtonGroup: DND | N notifications | Clear (with GroupButton clickBounce!)
   Rect row{area.x + pad, area.y + area.h - pad - statusH, area.w - pad * 2.0,
            statusH};
   bool silent = svc.notifications.silent();
   double dndT = (vs.dndToggledFrac >= 0.0) ? std::clamp(vs.dndToggledFrac, 0.0, 1.0)
                                            : (silent ? 1.0 : 0.0);
-  double setH = vs.hoverAnims.hover(kAnimNotifSettings);
-  double setP = vs.hoverAnims.press(kAnimNotifSettings);
   double dndH = vs.hoverAnims.hover(kAnimNotifDnd);
   double dndP = vs.hoverAnims.press(kAnimNotifDnd);
+  double dndB = std::clamp(std::max(dndP, vs.dndBounceFrac), 0.0, 1.3);
+
   double clrH = vs.hoverAnims.hover(kAnimNotifClear);
   double clrP = vs.hoverAnims.press(kAnimNotifClear);
+  double clrB = std::clamp(std::max(clrP, vs.clearBounceFrac), 0.0, 1.3);
 
-  double gap = 8.0;
-  Rect setR{row.x, row.y, statusH, statusH};
-  Rect dndR{row.x + row.w - statusH, row.y, statusH, statusH};
-  Rect clearR{setR.x + setR.w + gap, row.y,
-              std::max(40.0, dndR.x - (setR.x + setR.w) - gap * 2.0), statusH};
+  double sideWDnd = 46.0 + 8.0 * dndB;
+  double sideWClr = 46.0 + 8.0 * clrB;
+  double gap = 4.0;
+  Rect dndR{row.x, row.y, sideWDnd, statusH};
+  Rect clearR{row.x + row.w - sideWClr, row.y, sideWClr, statusH};
+  Rect midR{dndR.x + dndR.w + gap, row.y,
+            std::max(10.0, clearR.x - (dndR.x + dndR.w) - gap * 2.0), statusH};
 
-  Color setBg = stateBg(ap.colors.colLayer2, ap.colors.colLayer2Hover,
-                        ap.colors.colLayer2Active, setH, setP);
-  lui::drawRoundedRect(cr, setR.x, setR.y, setR.w, setR.h, statusH * 0.5,
-                       setBg);
-  ui::drawSymbol(cr, "settings", 19.0, ap.colors.colOnLayer2,
-                 setR.x + setR.w * 0.5, setR.y + setR.h * 0.5, 0.0);
-  pushHit(vs, SrHitKind::NotifSettings, setR, -1, "", kAnimNotifSettings);
-
-  Color clrBg = stateBg(ap.colors.colLayer2, ap.colors.colLayer2Hover,
-                        ap.colors.colLayer2Active, clrH, clrP);
-  lui::drawRoundedRect(cr, clearR.x, clearR.y, clearR.w, clearR.h,
-                       statusH * 0.5, clrBg);
-  ui::UiTextOptions copts;
-  copts.family = ap.fontFamily.main;
-  copts.sizePx = ap.fontSize.small;
-  copts.weight = 500;
-  copts.align = ui::Align::Center;
-  copts.alpha = notifs.empty() ? 0.5 : 1.0;
-  ui::drawUiText(cr, "Clear all", ap.colors.colOnLayer2, clearR, copts);
-  pushHit(vs, SrHitKind::NotifClear, clearR, -1, "", kAnimNotifClear);
-
+  double dndRadL = (statusH * 0.5) * (1.0 - std::min(1.0, dndB)) +
+                   11.0 * std::min(1.0, dndB);
   Color dndBg = Color::mix(
       stateBg(ap.colors.colPrimary, ap.colors.colPrimaryHover,
               ap.colors.colPrimaryActive, dndH, dndP),
       stateBg(ap.colors.colLayer2, ap.colors.colLayer2Hover,
               ap.colors.colLayer2Active, dndH, dndP),
       dndT);
-  Color dndFg = Color::mix(ap.colors.colOnPrimary, ap.colors.colOnLayer2, dndT);
-  lui::drawRoundedRect(cr, dndR.x, dndR.y, dndR.w, dndR.h, statusH * 0.5,
-                       dndBg);
-  ui::drawSymbol(cr, silent ? "notifications_off" : "notifications_paused",
-                 19.0, dndFg, dndR.x + dndR.w * 0.5, dndR.y + dndR.h * 0.5,
-                 dndT, -1, vs.dndWobbleRad);
+  Color dndFg = Color::mix(ap.colors.colOnPrimary, ap.colors.colOnLayer1, dndT);
+  ui::drawRoundedRectCorners(cr, dndR.x, dndR.y, dndR.w, dndR.h, dndRadL, 6.0,
+                             6.0, dndRadL, dndBg);
+  ui::drawSymbol(cr, "notifications_paused", 19.0, dndFg,
+                 dndR.x + dndR.w * 0.5, dndR.y + dndR.h * 0.5, dndT, -1,
+                 vs.dndWobbleRad);
   pushHit(vs, SrHitKind::NotifDnd, dndR, -1, "", kAnimNotifDnd);
+
+  lui::drawRoundedRect(cr, midR.x, midR.y, midR.w, midR.h, 6.0,
+                       ap.colors.colLayer2);
+  std::string cntText = std::to_string(notifs.size()) + " notifications";
+  ui::UiTextOptions copts;
+  copts.family = ap.fontFamily.main;
+  copts.sizePx = ap.fontSize.small;
+  copts.weight = 450;
+  copts.align = ui::Align::Center;
+  ui::drawUiText(cr, cntText, ap.colors.colOnLayer1, midR, copts);
+
+  double clrRadR = (statusH * 0.5) * (1.0 - std::min(1.0, clrB)) +
+                   11.0 * std::min(1.0, clrB);
+  Color clrBg = stateBg(ap.colors.colLayer2, ap.colors.colLayer2Hover,
+                        ap.colors.colLayer2Active, clrH, clrP);
+  ui::drawRoundedRectCorners(cr, clearR.x, clearR.y, clearR.w, clearR.h, 6.0,
+                             clrRadR, clrRadR, 6.0, clrBg);
+  double sweepDx = std::sin(vs.clearSweepFrac * 3.14159265359) * 5.0;
+  double sweepRot = std::sin(vs.clearSweepFrac * 3.14159265359) * 0.28;
+  ui::drawSymbol(cr, "delete_sweep", 19.0, ap.colors.colOnLayer1,
+                 clearR.x + clearR.w * 0.5 + sweepDx, clearR.y + clearR.h * 0.5,
+                 0.0, -1, sweepRot);
+  pushHit(vs, SrHitKind::NotifClear, clearR, -1, "", kAnimNotifClear);
 
   if (opacity < 0.999) {
     cairo_pop_group_to_source(cr);

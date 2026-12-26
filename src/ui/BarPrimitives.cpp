@@ -146,14 +146,14 @@ bool isValidUtf8(std::string_view s) {
 
 struct TextFontKey {
   std::string family;
-  int sizeCenti = 0;
+  int sizeHalfPx = 0;
   int weight = 0;
   int widthAxis = 0;
 };
 
 struct TextFontKeyView {
   std::string_view family;
-  int sizeCenti = 0;
+  int sizeHalfPx = 0;
   int weight = 0;
   int widthAxis = 0;
 };
@@ -161,49 +161,49 @@ struct TextFontKeyView {
 struct TextFontKeyEq {
   using is_transparent = void;
   bool operator()(const TextFontKey &a, const TextFontKey &b) const {
-    return a.sizeCenti == b.sizeCenti && a.weight == b.weight &&
+    return a.sizeHalfPx == b.sizeHalfPx && a.weight == b.weight &&
            a.widthAxis == b.widthAxis && a.family == b.family;
   }
   bool operator()(const TextFontKey &a, const TextFontKeyView &b) const {
-    return a.sizeCenti == b.sizeCenti && a.weight == b.weight &&
+    return a.sizeHalfPx == b.sizeHalfPx && a.weight == b.weight &&
            a.widthAxis == b.widthAxis && a.family == b.family;
   }
   bool operator()(const TextFontKeyView &a, const TextFontKey &b) const {
-    return b.sizeCenti == a.sizeCenti && b.weight == a.weight &&
+    return b.sizeHalfPx == a.sizeHalfPx && b.weight == a.weight &&
            b.widthAxis == a.widthAxis && b.family == a.family;
   }
 };
 
 struct TextFontKeyHash {
   using is_transparent = void;
-  static size_t compute(std::string_view family, int sizeCenti, int weight,
+  static size_t compute(std::string_view family, int sizeHalfPx, int weight,
                         int widthAxis) {
     size_t h = std::hash<std::string_view>{}(family);
-    h ^= std::hash<int>{}(sizeCenti) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    h ^= std::hash<int>{}(sizeHalfPx) + 0x9e3779b9 + (h << 6) + (h >> 2);
     h ^= std::hash<int>{}(weight) + 0x9e3779b9 + (h << 6) + (h >> 2);
     h ^= std::hash<int>{}(widthAxis) + 0x9e3779b9 + (h << 6) + (h >> 2);
     return h;
   }
   size_t operator()(const TextFontKey &k) const {
-    return compute(k.family, k.sizeCenti, k.weight, k.widthAxis);
+    return compute(k.family, k.sizeHalfPx, k.weight, k.widthAxis);
   }
   size_t operator()(const TextFontKeyView &k) const {
-    return compute(k.family, k.sizeCenti, k.weight, k.widthAxis);
+    return compute(k.family, k.sizeHalfPx, k.weight, k.widthAxis);
   }
 };
 
 struct SymbolFontKey {
-  int sizeCenti = 0;
+  int sizeHalfPx = 0;
   int fillPct = 0;
   int wght = 0;
   bool operator==(const SymbolFontKey &o) const {
-    return sizeCenti == o.sizeCenti && fillPct == o.fillPct && wght == o.wght;
+    return sizeHalfPx == o.sizeHalfPx && fillPct == o.fillPct && wght == o.wght;
   }
 };
 
 struct SymbolFontKeyHash {
   size_t operator()(const SymbolFontKey &k) const {
-    size_t h = std::hash<int>{}(k.sizeCenti);
+    size_t h = std::hash<int>{}(k.sizeHalfPx);
     h ^= std::hash<int>{}(k.fillPct) + 0x9e3779b9 + (h << 6) + (h >> 2);
     h ^= std::hash<int>{}(k.wght) + 0x9e3779b9 + (h << 6) + (h >> 2);
     return h;
@@ -219,21 +219,28 @@ std::unordered_map<SymbolFontKey, PangoFontDescription *, SymbolFontKeyHash>
 PangoFontDescription *getTextFontDesc(const std::string &family, double sizePx,
                                       int weight, int widthAxis) {
   double clampedSize = std::max(1.0, sizePx);
-  int sizeCenti = static_cast<int>(std::round(clampedSize * 100.0));
-  TextFontKeyView view{family, sizeCenti, weight, widthAxis};
+  int sizeHalfPx = static_cast<int>(std::lround(clampedSize * 2.0));
+  double qSizePx = sizeHalfPx * 0.5;
+  bool isGsf = family.find("Google Sans Flex") != std::string::npos;
+  int keyWeight =
+      isGsf ? std::clamp(
+                  static_cast<int>(std::lround((weight - 35) / 25.0)) * 25, 300,
+                  900)
+            : weight;
+  TextFontKeyView view{family, sizeHalfPx, keyWeight, widthAxis};
   auto it = gTextFontCache.find(view);
   if (it != gTextFontCache.end())
     return it->second;
 
   PangoFontDescription *desc = pango_font_description_new();
   pango_font_description_set_family(desc, family.c_str());
-  pango_font_description_set_absolute_size(desc, (sizeCenti / 100.0) * PANGO_SCALE);
-  if (family.find("Google Sans Flex") != std::string::npos) {
+  pango_font_description_set_absolute_size(desc, qSizePx * PANGO_SCALE);
+  if (isGsf) {
     // Qt leaves Google Sans Flex at default opsz=18 and renders light-on-dark
     // ~35 weight units lighter than Cairo sRGB alpha blending. Pango 1.58
     // auto-sets opsz to point size (11..13), widening glyphs ~9%.
     pango_font_description_set_weight(desc, PANGO_WEIGHT_NORMAL);
-    int effWght = std::clamp(weight - 35, 300, 900);
+    int effWght = keyWeight;
     char varBuf[96];
     if (widthAxis > 0) {
       std::snprintf(varBuf, sizeof(varBuf), "opsz=18,wght=%d,wdth=%d", effWght,
@@ -250,30 +257,31 @@ PangoFontDescription *getTextFontDesc(const std::string &family, double sizePx,
       pango_font_description_free(d);
     gTextFontCache.clear();
   }
-  gTextFontCache.emplace(TextFontKey{family, sizeCenti, weight, widthAxis}, desc);
+  gTextFontCache.emplace(TextFontKey{family, sizeHalfPx, keyWeight, widthAxis},
+                         desc);
   return desc;
 }
 
 PangoFontDescription *getSymbolFontDesc(double iconSizePx, double clampedFill,
                                         int wght) {
-  int sizeCenti =
-      static_cast<int>(std::round(std::max(1.0, iconSizePx) * 100.0));
-  int fillPct =
-      std::clamp(static_cast<int>(std::round(clampedFill * 100.0)), 0, 100);
-  SymbolFontKey key{sizeCenti, fillPct, wght};
+  int sizeHalfPx =
+      static_cast<int>(std::lround(std::max(1.0, iconSizePx) * 2.0));
+  double qSizePx = sizeHalfPx * 0.5;
+  int fillPct = std::clamp(
+      static_cast<int>(std::lround(clampedFill * 10.0)) * 10, 0, 100);
+  double qFill = fillPct / 100.0;
+  SymbolFontKey key{sizeHalfPx, fillPct, wght};
   auto it = gSymbolFontCache.find(key);
   if (it != gSymbolFontCache.end())
     return it->second;
 
   PangoFontDescription *desc = pango_font_description_new();
   pango_font_description_set_family(desc, "Material Symbols Rounded");
-  pango_font_description_set_absolute_size(desc,
-                                           (sizeCenti / 100.0) * PANGO_SCALE);
+  pango_font_description_set_absolute_size(desc, qSizePx * PANGO_SCALE);
   pango_font_description_set_weight(desc, PANGO_WEIGHT_NORMAL);
   char varBuf[96];
-  std::snprintf(varBuf, sizeof(varBuf), "FILL=%.2f,opsz=%.1f,wght=%d",
-                fillPct / 100.0, std::clamp(sizeCenti / 100.0, 20.0, 48.0),
-                wght);
+  std::snprintf(varBuf, sizeof(varBuf), "FILL=%.2f,opsz=%.1f,wght=%d", qFill,
+                std::clamp(qSizePx, 20.0, 48.0), wght);
   pango_font_description_set_variations(desc, varBuf);
   if (gSymbolFontCache.size() > 1024) {
     for (auto &[k, d] : gSymbolFontCache)
@@ -552,9 +560,11 @@ void drawSymbol(cairo_t *cr, const std::string &name, double iconSizePx,
   if (!cr || name.empty() || color.a <= 0.001 || iconSizePx <= 0.5)
     return;
   double clampedFill = std::clamp(fill, 0.0, 1.0);
+  int fillPct = static_cast<int>(std::lround(clampedFill * 10.0)) * 10;
+  double qFill = fillPct / 100.0;
   int wght = (weightOverride > 0)
-                 ? weightOverride
-                 : static_cast<int>(std::round(360.0 + 180.0 * clampedFill));
+                 ? static_cast<int>(std::lround(weightOverride / 25.0)) * 25
+                 : static_cast<int>(std::round(360.0 + 180.0 * qFill));
 
   cairo_save(cr);
   PangoLayout *layout = acquireLayout(cr, false);
@@ -563,7 +573,7 @@ void drawSymbol(cairo_t *cr, const std::string &name, double iconSizePx,
     return;
   }
   pango_layout_set_font_description(
-      layout, getSymbolFontDesc(iconSizePx, clampedFill, wght));
+      layout, getSymbolFontDesc(iconSizePx, qFill, wght));
 
   pango_layout_set_text(layout, name.c_str(), static_cast<int>(name.size()));
   PangoRectangle ink{}, logical{};

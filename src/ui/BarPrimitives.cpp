@@ -262,13 +262,12 @@ PangoFontDescription *getTextFontDesc(const std::string &family, double sizePx,
   return desc;
 }
 
-PangoFontDescription *getSymbolFontDesc(double iconSizePx, double clampedFill,
+PangoFontDescription *getSymbolFontDesc(double iconSizePx, int fillPct,
                                         int wght) {
   int sizeHalfPx =
       static_cast<int>(std::lround(std::max(1.0, iconSizePx) * 2.0));
   double qSizePx = sizeHalfPx * 0.5;
-  int fillPct = std::clamp(
-      static_cast<int>(std::lround(clampedFill * 10.0)) * 10, 0, 100);
+  fillPct = std::clamp(fillPct, 0, 100);
   double qFill = fillPct / 100.0;
   SymbolFontKey key{sizeHalfPx, fillPct, wght};
   auto it = gSymbolFontCache.find(key);
@@ -573,7 +572,7 @@ void drawSymbol(cairo_t *cr, const std::string &name, double iconSizePx,
     return;
   }
   pango_layout_set_font_description(
-      layout, getSymbolFontDesc(iconSizePx, qFill, wght));
+      layout, getSymbolFontDesc(iconSizePx, fillPct, wght));
 
   pango_layout_set_text(layout, name.c_str(), static_cast<int>(name.size()));
   PangoRectangle ink{}, logical{};

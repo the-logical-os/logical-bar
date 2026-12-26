@@ -2887,6 +2887,7 @@ void testSidebarRightNotificationInteractions() {
     CHECK(rectContainsRect(aliCardExp.rect, item101Close.rect));
 
     // Clicking inner item expand toggles item 101 WITHOUT collapsing AliExpress
+    // and reveals its clean M3 text action button ("Reply").
     double cardHBeforeItem = aliCardExp.rect.h;
     clickRect(item101Exp.rect);
     CHECK(vs.notifGroupExpanded["AliExpress"]);
@@ -2895,6 +2896,11 @@ void testSidebarRightNotificationInteractions() {
     auto aliCardItemExp =
         findHit(lbar::sr::SrHitKind::NotifGroupCard, "AliExpress");
     CHECK(aliCardItemExp.rect.h >= cardHBeforeItem);
+    CHECK(findHit(lbar::sr::SrHitKind::NotifAction, "reply", 101).kind ==
+          lbar::sr::SrHitKind::NotifAction);
+    // Item 102 has short body and no actions/thumbnail -> must NOT show a dead chevron
+    CHECK(findHit(lbar::sr::SrHitKind::NotifItemExpand, "", 102).kind ==
+          lbar::sr::SrHitKind::None);
 
     // Scroll test: every notification hit stays clipped to notifListRect and shifts by scrollY
     double aliExpYBeforeScroll =

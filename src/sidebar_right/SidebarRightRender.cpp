@@ -958,13 +958,10 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
     cairo_push_group(cr);
   }
 
-  lui::drawRoundedRect(cr, area.x, area.y, area.w, area.h, ap.rounding.normal,
-                       ap.colors.colLayer1);
-
-  double pad = 6.0;
+  double pad = 2.0;
   double statusH = 38.0;
   Rect listRect{area.x + pad, area.y + pad, area.w - pad * 2.0,
-                std::max(0.0, area.h - pad * 2.0 - statusH - 6.0)};
+                std::max(0.0, area.h - pad * 2.0 - statusH - 8.0)};
   vs.notifListRect = listRect;
 
   auto pushClippedHit = [&](SidebarRightViewState &v, SrHitKind kind,
@@ -1019,6 +1016,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
     struct ItemLayout {
       const NotificationEntry *entry = nullptr;
       cairo_surface_t *thumb = nullptr;
+      std::vector<const NotificationAction *> realActions;
+      bool canExpand = false;
       bool itemExpanded = false;
       double itemExpFrac = 0.0;
       double fullBodyH = 0.0;
@@ -1042,8 +1041,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
       double colH = 0.0;
       double expH = 0.0;
       double cardH = 0.0;
-      double bodyTopGap = 4.0;
-      double botPad = 12.0;
+      double bodyTopGap = 6.0;
+      double botPad = 14.0;
       double rTop = 20.0;
       double rBot = 20.0;
       std::vector<ItemLayout> items;
@@ -1056,13 +1055,13 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
     constexpr double kMetaPx = 12.0;
     constexpr double kTitlePx = 14.0;
     constexpr double kBodyPx = 13.0;
-    constexpr double kCardGap = 3.0;
-    constexpr double kSectionGap = 8.0;
-    constexpr double kSilentHdrH = 22.0;
-    constexpr double kCardPad = 12.0;
+    constexpr double kCardGap = 10.0;
+    constexpr double kSectionGap = 12.0;
+    constexpr double kSilentHdrH = 24.0;
+    constexpr double kCardPad = 14.0;
     constexpr double kIconSz = 36.0;
     constexpr double kIconGap = 12.0;
-    constexpr double kTxOff = kCardPad + kIconSz + kIconGap; // 60.0
+    constexpr double kTxOff = kCardPad + kIconSz + kIconGap; // 62.0
     const double textColW = std::max(80.0, listRect.w - kTxOff - kCardPad);
     constexpr double kPi = 3.14159265358979323846;
 
@@ -1078,8 +1077,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
       for (size_t i = 0; i < m; ++i) {
         GroupLayout gl;
         gl.g = std::move(rawGroups[i]);
-        gl.rTop = (i == 0) ? 20.0 : 5.0;
-        gl.rBot = (i + 1 == m) ? 20.0 : 5.0;
+        gl.rTop = 20.0;
+        gl.rBot = 20.0;
 
         auto gExpIt = vs.notifGroupExpanded.find(gl.g.appName);
         gl.expanded = (gExpIt != vs.notifGroupExpanded.end()) && gExpIt->second;
@@ -1116,8 +1115,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
           gl.expHdrH = 36.0;
           gl.headerH =
               gl.colHdrH * (1.0 - gl.expFrac) + gl.expHdrH * gl.expFrac;
-          gl.bodyTopGap = 4.0 * (1.0 - gl.expFrac) + 8.0 * gl.expFrac;
-          gl.botPad = kCardPad * (1.0 - gl.expFrac) + 4.0 * gl.expFrac;
+          gl.bodyTopGap = 6.0 * (1.0 - gl.expFrac) + 8.0 * gl.expFrac;
+          gl.botPad = kCardPad * (1.0 - gl.expFrac) + 2.0 * gl.expFrac;
 
           double itemsCollapsedH = 0.0;
           double itemsExpandedH = 0.0;
@@ -1126,16 +1125,11 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             ItemLayout il;
             il.entry = n;
             il.thumb = loadNotifImage(svc.icons, n->image, 36);
-            auto iExpIt = vs.notifItemExpanded.find(n->id);
-            il.itemExpanded =
-                (iExpIt != vs.notifItemExpanded.end()) && iExpIt->second;
-            if (vs.useLiveAnims) {
-              auto ieit = vs.notifItemExpandAnim.find(n->id);
-              il.itemExpFrac = (ieit != vs.notifItemExpandAnim.end())
-                                   ? std::clamp(ieit->second.value(), 0.0, 1.0)
-                                   : (il.itemExpanded ? 1.0 : 0.0);
-            } else {
-              il.itemExpFrac = il.itemExpanded ? 1.0 : 0.0;
+            for (const auto &a : n->actions) {
+              std::string lowId = toLowerCopy(a.identifier);
+              std::string lowTxt = toLowerCopy(a.text);
+              if (!a.text.empty() && lowId != "default" && lowTxt != "default")
+                il.realActions.push_back(&a);
             }
             il.fullBodyH =
                 n->body.empty()
@@ -1146,36 +1140,53 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                                                         kBodyPx, textColW, 400)
                                    .y);
             il.compactBodyH = std::min(il.fullBodyH, 38.0);
+            il.canExpand = (il.fullBodyH > il.compactBodyH + 1.0) ||
+                           !il.realActions.empty() || (il.thumb != nullptr);
+            auto iExpIt = vs.notifItemExpanded.find(n->id);
+            il.itemExpanded = il.canExpand &&
+                              (iExpIt != vs.notifItemExpanded.end()) &&
+                              iExpIt->second;
+            if (vs.useLiveAnims) {
+              auto ieit = vs.notifItemExpandAnim.find(n->id);
+              il.itemExpFrac =
+                  (il.canExpand && ieit != vs.notifItemExpandAnim.end())
+                      ? std::clamp(ieit->second.value(), 0.0, 1.0)
+                      : (il.itemExpanded ? 1.0 : 0.0);
+            } else {
+              il.itemExpFrac = il.itemExpanded ? 1.0 : 0.0;
+            }
             il.shownBodyH = il.compactBodyH * (1.0 - il.itemExpFrac) +
                             il.fullBodyH * il.itemExpFrac;
-            il.actionRowH = 0.0;
+            il.actionRowH =
+                (!il.realActions.empty()) ? (32.0 * il.itemExpFrac) : 0.0;
             double contentH =
-                20.0 + (il.shownBodyH > 0.0 ? (3.0 + il.shownBodyH) : 0.0);
+                20.0 + (il.shownBodyH > 0.0 ? (4.0 + il.shownBodyH) : 0.0) +
+                il.actionRowH;
             il.expandedH =
-                10.0 + std::max(contentH, il.thumb ? 36.0 : 0.0) + 10.0;
-            il.collapsedH = (k < 2) ? 19.0 : 0.0;
+                12.0 + std::max(contentH, il.thumb ? 36.0 : 0.0) + 12.0;
+            il.collapsedH = (k < 2) ? 20.0 : 0.0;
             il.drawH = il.collapsedH * (1.0 - gl.expFrac) +
                        il.expandedH * gl.expFrac;
             il.stepAfter =
                 (k + 1 < nItems)
-                    ? (((k < 1) ? 3.0 : 0.0) * (1.0 - gl.expFrac) +
-                       1.0 * gl.expFrac)
+                    ? (((k < 1) ? 4.0 : 0.0) * (1.0 - gl.expFrac) +
+                       6.0 * gl.expFrac)
                     : 0.0;
             auto dit = vs.notifItemDismissX.find(n->id);
             il.dismissX =
                 (dit != vs.notifItemDismissX.end()) ? dit->second.value() : 0.0;
             if (k < 2) {
               if (k > 0)
-                itemsCollapsedH += 3.0;
+                itemsCollapsedH += 4.0;
               itemsCollapsedH += il.collapsedH;
             }
             if (k > 0)
-              itemsExpandedH += 1.0;
+              itemsExpandedH += 6.0;
             itemsExpandedH += il.expandedH;
             gl.items.push_back(il);
           }
-          gl.colH = kCardPad + gl.colHdrH + 4.0 + itemsCollapsedH + kCardPad;
-          gl.expH = kCardPad + gl.expHdrH + 8.0 + itemsExpandedH + 4.0;
+          gl.colH = kCardPad + gl.colHdrH + 6.0 + itemsCollapsedH + kCardPad;
+          gl.expH = 4.0 + gl.expHdrH + 8.0 + itemsExpandedH + 2.0;
           gl.cardH = gl.colH * (1.0 - gl.expFrac) + gl.expH * gl.expFrac;
         } else {
           const auto *n = gl.g.items[0];
@@ -1295,8 +1306,12 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
           cairo_save(cr);
           roundedRectCornersPath(cr, crRect.x, crRect.y, crRect.w, crRect.h,
                                  gl.rTop, gl.rTop, gl.rBot, gl.rBot);
-          lui::setColor(cr, cardBg);
-          cairo_fill_preserve(cr);
+          if (!multi || gl.expFrac < 0.99) {
+            Color bg = cardBg.withAlpha(cardBg.a *
+                                        (multi ? (1.0 - gl.expFrac) : 1.0));
+            lui::setColor(cr, bg);
+            cairo_fill_preserve(cr);
+          }
           cairo_clip(cr);
 
           // Push group background hit first so inner buttons take priority
@@ -1337,7 +1352,9 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
           }
 
           double tx = crRect.x + kTxOff;
-          double hdrY = crRect.y + kCardPad;
+          double hdrY = crRect.y + (multi ? (kCardPad * (1.0 - gl.expFrac) +
+                                             4.0 * gl.expFrac)
+                                          : kCardPad);
 
           std::string timeStr =
               (gl.g.latestTimeMs > 0)
@@ -1427,17 +1444,15 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
               Rect itemR{crRect.x + il.dismissX, iy, crRect.w,
                          std::max(1.0, il.drawH)};
 
-              // Subtle hairline divider between expanded items
-              if (gl.expFrac > 0.02 && k > 0) {
-                cairo_save(cr);
-                lui::setColor(
-                    cr, ap.colors.colOutlineVariant.withAlpha(
-                            0.22 * gl.expFrac * itemAlpha));
-                cairo_set_line_width(cr, 1.0);
-                cairo_move_to(cr, crRect.x + kCardPad, iy - 0.5);
-                cairo_line_to(cr, crRect.x + crRect.w - kCardPad, iy - 0.5);
-                cairo_stroke(cr);
-                cairo_restore(cr);
+              // Each expanded item renders as its own distinct rounded card (no hairlines / no outer box)
+              if (gl.expFrac > 0.02) {
+                Color itemBg = (n.urgency == "Critical")
+                                   ? Color::mix(ap.colors.colErrorContainer,
+                                                ap.colors.colLayer2, 0.35)
+                                   : ap.colors.colLayer2;
+                lui::drawRoundedRect(
+                    cr, itemR.x, itemR.y, itemR.w, itemR.h, 16.0,
+                    itemBg.withAlpha(itemBg.a * gl.expFrac * itemAlpha));
               }
 
               // Collapsed preview lines (up to 2 compact lines)
@@ -1486,11 +1501,11 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                 double eOp =
                     std::clamp((gl.expFrac - 0.15) / 0.85, 0.0, 1.0) *
                     itemAlpha;
-                double rowTopY = iy + 10.0;
+                double rowTopY = iy + 12.0;
                 double rowTx = tx + il.dismissX;
 
-                // Push row hit first so action/copy/close/chevron sit on top
-                if (gl.expFrac > 0.35) {
+                // Push row hit first so action/close/chevron sit on top (only when expandable)
+                if (gl.expFrac > 0.35 && il.canExpand) {
                   pushCardHit(SrHitKind::NotifItemExpand, itemR, n.id, "", 0);
                 }
 
@@ -1501,13 +1516,15 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                   drawRoundedThumbnail(cr, il.thumb, thumbR, 8.0, eOp);
                 }
 
-                // Top row right controls: dismiss `×` + per-item chevron `⌄`/`^`
+                // Top row right controls: dismiss `×` + optional per-item chevron `⌄`/`^`
                 double btnSz = 22.0;
                 double btnGap = 4.0;
                 Rect subChevR{rowTx + textColW - btnSz, rowTopY - 1.0, btnSz,
                               btnSz};
-                Rect closeR{subChevR.x - btnGap - btnSz, rowTopY - 1.0, btnSz,
-                            btnSz};
+                Rect closeR = il.canExpand
+                                  ? Rect{subChevR.x - btnGap - btnSz,
+                                         rowTopY - 1.0, btnSz, btnSz}
+                                  : subChevR;
 
                 int cAid = kAnimNotifCloseBase + (actionBtnSlot++ % 28);
                 int subExpAid =
@@ -1527,18 +1544,20 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                                closeR.x + btnSz * 0.5, closeR.y + btnSz * 0.5,
                                0.0);
 
-                Color subChevBg = stateBg(expBaseBg, ap.colors.colLayer2Hover,
-                                          ap.colors.colLayer2Active,
-                                          vs.hoverAnims.hover(subExpAid),
-                                          vs.hoverAnims.press(subExpAid));
-                lui::drawRoundedRect(cr, subChevR.x, subChevR.y, subChevR.w,
-                                     subChevR.h, btnSz * 0.5,
-                                     subChevBg.withAlpha(subChevBg.a * eOp));
-                ui::drawSymbol(cr, "keyboard_arrow_down", 14.0,
-                               ap.colors.colOnLayer2.withAlpha(eOp),
-                               subChevR.x + btnSz * 0.5,
-                               subChevR.y + btnSz * 0.5, 0.0, -1,
-                               il.itemExpFrac * kPi);
+                if (il.canExpand) {
+                  Color subChevBg = stateBg(expBaseBg, ap.colors.colLayer2Hover,
+                                            ap.colors.colLayer2Active,
+                                            vs.hoverAnims.hover(subExpAid),
+                                            vs.hoverAnims.press(subExpAid));
+                  lui::drawRoundedRect(cr, subChevR.x, subChevR.y, subChevR.w,
+                                       subChevR.h, btnSz * 0.5,
+                                       subChevBg.withAlpha(subChevBg.a * eOp));
+                  ui::drawSymbol(cr, "keyboard_arrow_down", 14.0,
+                                 ap.colors.colOnLayer2.withAlpha(eOp),
+                                 subChevR.x + btnSz * 0.5,
+                                 subChevR.y + btnSz * 0.5, 0.0, -1,
+                                 il.itemExpFrac * kPi);
+                }
 
                 // Top row text: bold summary • itemTime
                 std::string itemTime =
@@ -1598,13 +1617,57 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                   curY += il.shownBodyH;
                 }
 
-                // Top-row close and per-item chevron hits sit above the row hit
+                // Clean M3 text action buttons (only when expanded and non-default actions exist)
+                if (il.actionRowH > 16.0 && !il.realActions.empty()) {
+                  double actH = std::max(24.0, il.actionRowH - 4.0);
+                  double actY = curY + 4.0;
+                  double actOp =
+                      eOp * std::clamp((il.actionRowH - 16.0) / 14.0, 0.0, 1.0);
+                  double ax = rowTx - 6.0;
+                  for (const auto *act : il.realActions) {
+                    int aAid = kAnimNotifActionBase + (actionBtnSlot++ % 200);
+                    double tw = ui::measureUiText(cr, act->text,
+                                                  ap.fontFamily.main, kMetaPx,
+                                                  600)
+                                    .x +
+                                16.0;
+                    double maxAW =
+                        std::max(36.0, (rowTx + textColW) - ax);
+                    Rect aR{ax, actY, std::min(tw, maxAW), actH};
+                    double aH = vs.hoverAnims.hover(aAid);
+                    double aP = vs.hoverAnims.press(aAid);
+                    if (aH > 0.01 || aP > 0.01) {
+                      Color aBg = stateBg(Color{0, 0, 0, 0},
+                                          ap.colors.colLayer2Hover,
+                                          ap.colors.colLayer2Active, aH, aP);
+                      lui::drawRoundedRect(cr, aR.x, aR.y, aR.w, aR.h,
+                                           actH * 0.5,
+                                           aBg.withAlpha(aBg.a * actOp));
+                    }
+                    ui::UiTextOptions ao;
+                    ao.family = ap.fontFamily.main;
+                    ao.sizePx = kMetaPx;
+                    ao.weight = 600;
+                    ao.align = ui::Align::Center;
+                    ao.alpha = actOp;
+                    ui::drawUiText(cr, act->text, ap.colors.colPrimary, aR, ao);
+                    if (gl.expFrac > 0.35 && il.itemExpFrac > 0.35) {
+                      pushCardHit(SrHitKind::NotifAction, aR, n.id,
+                                  act->identifier, aAid);
+                    }
+                    ax += aR.w + 4.0;
+                  }
+                }
+
+                // Top-row close and optional per-item chevron hits sit above the row hit
                 if (gl.expFrac > 0.35) {
                   pushCardHit(SrHitKind::NotifClose, closeR, n.id, "", cAid);
-                  Rect subChevHitR{subChevR.x - 2.0, subChevR.y - 2.0,
-                                   subChevR.w + 4.0, subChevR.h + 4.0};
-                  pushClippedHit(vs, SrHitKind::NotifItemExpand, subChevHitR,
-                                 listRect, &itemR, n.id, "", subExpAid);
+                  if (il.canExpand) {
+                    Rect subChevHitR{subChevR.x - 3.0, subChevR.y - 3.0,
+                                     subChevR.w + 6.0, subChevR.h + 6.0};
+                    pushClippedHit(vs, SrHitKind::NotifItemExpand, subChevHitR,
+                                   listRect, &itemR, n.id, "", subExpAid);
+                  }
                 }
               }
 

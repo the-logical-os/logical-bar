@@ -88,6 +88,7 @@ public:
   int inotifyFd() const { return inotifyFd_; }
   void processInotifyEvents();
 
+  bool isToggled(const std::string &type, const BarServices &svc) const;
   QuickToggleModel modelFor(const std::string &type,
                             const BarServices &svc) const;
   void triggerMain(const std::string &type, BarServices &svc);

@@ -6,8 +6,34 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <mutex>
 
 namespace lbar {
+
+namespace {
+
+std::mutex gBtBusMutex;
+sd_bus *gBtSystemBus = nullptr;
+
+sd_bus *acquireBtSystemBus() {
+  if (!gBtSystemBus) {
+    if (sd_bus_open_system(&gBtSystemBus) < 0 || !gBtSystemBus) {
+      gBtSystemBus = nullptr;
+      return nullptr;
+    }
+    sd_bus_set_method_call_timeout(gBtSystemBus, 3000000ULL);
+  }
+  return gBtSystemBus;
+}
+
+void resetBtSystemBus() {
+  if (gBtSystemBus) {
+    sd_bus_unref(gBtSystemBus);
+    gBtSystemBus = nullptr;
+  }
+}
+
+} // namespace
 
 BluetoothService::BluetoothService(ProcessRunner &runner) : runner_(runner) {}
 BluetoothService::~BluetoothService() { *alive_ = false; }
@@ -27,16 +53,16 @@ void BluetoothService::refresh() {
 
   runner_.runJob(
       [next, ok]() {
-        sd_bus *bus = nullptr;
-        if (sd_bus_open_system(&bus) < 0)
+        std::lock_guard<std::mutex> lock(gBtBusMutex);
+        sd_bus *bus = acquireBtSystemBus();
+        if (!bus)
           return;
-        sd_bus_set_method_call_timeout(bus, 3000000ULL);
 
         sd_bus_message *reply = nullptr;
         if (sd_bus_call_method(bus, "org.bluez", "/",
                                "org.freedesktop.DBus.ObjectManager",
                                "GetManagedObjects", nullptr, &reply, "") < 0) {
-          sd_bus_unref(bus);
+          resetBtSystemBus();
           return;
         }
 
@@ -185,7 +211,6 @@ void BluetoothService::refresh() {
           sd_bus_message_exit_container(reply);
         }
         sd_bus_message_unref(reply);
-        sd_bus_unref(bus);
 
         std::sort(next->devices.begin(), next->devices.end(),
                   [](const BluetoothDeviceInfo &a,

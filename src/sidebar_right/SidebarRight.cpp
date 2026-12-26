@@ -424,16 +424,16 @@ void SidebarRight::tick(double nowMs) {
 
   // Sync per-toggle toggledColorT, toggledShapeT & bounceT springs
   for (const auto &type : svc_.quickToggles.availableTypes()) {
-    auto tm = svc_.quickToggles.modelFor(type, svc_);
+    bool isToggled = svc_.quickToggles.isToggled(type, svc_);
     auto &ta = vs_.toggleAnims[type];
     if (!ta.initialized) {
       ta.initialized = true;
-      double init = tm.toggled ? 1.0 : 0.0;
+      double init = isToggled ? 1.0 : 0.0;
       ta.toggledColorT.setImmediate(init);
       ta.toggledShapeT.setImmediate(init);
       ta.bounceT.setImmediate(0.0);
     } else {
-      double tgt = tm.toggled ? 1.0 : 0.0;
+      double tgt = isToggled ? 1.0 : 0.0;
       dirty |= motion::driveSpring(ta.toggledColorT, tgt,
                                    motion::effectsDefault(), nowMs);
       dirty |= motion::driveSpring(ta.toggledShapeT, tgt, motion::spatialFast(),

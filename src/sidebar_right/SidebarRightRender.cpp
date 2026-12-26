@@ -1457,66 +1457,172 @@ void drawCalendarTab(cairo_t *cr, const BarServices &svc, const Rect &area,
                  nextBtn.x + 17.0, nextBtn.y + 17.0, 0.0);
   pushHit(vs, SrHitKind::CalNext, nextBtn, -1, "", kAnimCalNext);
 
-  // Weekday labels
+  // 6x7 day matrix + weekday labels cached into an offscreen cairo_surface_t
   static const char *kWeekDays[] = {"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"};
   double wy = gy + 38.0;
-  ui::UiTextOptions wdopts;
-  wdopts.family = ap.fontFamily.main;
-  wdopts.sizePx = ap.fontSize.small;
-  wdopts.weight = 600;
-  wdopts.align = ui::Align::Center;
-  wdopts.elideRight = false;
-  for (int i = 0; i < 7; ++i) {
-    ui::drawUiText(cr, kWeekDays[i], ap.colors.colOnLayer1,
-                   Rect{gx + i * (cell + gap), wy, cell, 30.0}, wdopts);
-  }
-
-  // 6x7 day matrix (38x38, 5px horizontal & 5px vertical spacing clamped to fit)
-  int firstWday = weekdayMondayZero(vYear, vMonth, 1);
-  int dim = daysInMonth(vYear, vMonth);
-  int prevM = (vMonth == 0) ? 11 : (vMonth - 1);
-  int prevY = (vMonth == 0) ? (vYear - 1) : vYear;
-  int prevDim = daysInMonth(prevY, prevM);
-
   double rowY = wy + 34.0;
   double availH = std::max(180.0, area.y + area.h - 10.0 - rowY);
   double rowStep = std::min(cell + 5.0, availH / 6.0);
   double drawCellH = std::min(cell, rowStep - 3.0);
+  double cacheH = 34.0 + 5.0 * rowStep + drawCellH + 2.0;
 
-  for (int row = 0; row < 6; ++row) {
-    for (int col = 0; col < 7; ++col) {
-      int idx = row * 7 + col;
-      int dayNum = 0;
-      int status = 0; // -1 other month, 0 normal, 1 today
-      if (idx < firstWday) {
-        dayNum = prevDim - firstWday + idx + 1;
-        status = -1;
-      } else if (idx < firstWday + dim) {
-        dayNum = idx - firstWday + 1;
-        status = (vYear == curYear && vMonth == curMonth && dayNum == curDay)
-                     ? 1
-                     : 0;
-      } else {
-        dayNum = idx - firstWday - dim + 1;
-        status = -1;
-      }
-      Rect dr{gx + col * (cell + gap), rowY + row * rowStep, cell, drawCellH};
-      if (status == 1) {
-        lui::drawRoundedRect(cr, dr.x, dr.y, dr.w, dr.h, ap.rounding.small,
-                             ap.colors.colPrimary);
-      }
-      Color fg = (status == 1) ? ap.m3.m3onPrimary
-                               : (status == 0) ? ap.colors.colOnLayer1
-                                               : ap.colors.colOutlineVariant;
-      ui::UiTextOptions dopts;
-      dopts.family = ap.fontFamily.main;
-      dopts.sizePx = ap.fontSize.small;
-      dopts.weight = (status == 1) ? 600 : 450;
-      dopts.align = ui::Align::Center;
-      dopts.elideRight = false;
-      ui::drawUiText(cr, std::to_string(dayNum), fg, dr, dopts);
+  double sx = 1.0, sy = 1.0;
+  cairo_matrix_t ctm{};
+  cairo_get_matrix(cr, &ctm);
+  sx = std::max(1.0, std::hypot(ctm.xx, ctm.yx));
+  sy = std::max(1.0, std::hypot(ctm.xy, ctm.yy));
+
+  struct CalendarGridCache {
+    cairo_surface_t *surface = nullptr;
+    int vYear = -1;
+    int vMonth = -1;
+    int curYear = -1;
+    int curMonth = -1;
+    int curDay = -1;
+    int surfW = 0;
+    int surfH = 0;
+    double scaleX = 0.0;
+    double scaleY = 0.0;
+    double rowStep = 0.0;
+    double drawCellH = 0.0;
+    double fontSize = 0.0;
+    double rounding = 0.0;
+    std::string fontFamily;
+    uint32_t colOnLayer1 = 0;
+    uint32_t colPrimary = 0;
+    uint32_t colOnPrimary = 0;
+    uint32_t colOutlineVariant = 0;
+    ~CalendarGridCache() {
+      if (surface)
+        cairo_surface_destroy(surface);
     }
+  };
+  static CalendarGridCache sCalCache;
+
+  auto packColor = [](const Color &c) -> uint32_t {
+    uint32_t r = static_cast<uint32_t>(std::clamp(c.r, 0.0, 1.0) * 255.0 + 0.5);
+    uint32_t g = static_cast<uint32_t>(std::clamp(c.g, 0.0, 1.0) * 255.0 + 0.5);
+    uint32_t b = static_cast<uint32_t>(std::clamp(c.b, 0.0, 1.0) * 255.0 + 0.5);
+    uint32_t a = static_cast<uint32_t>(std::clamp(c.a, 0.0, 1.0) * 255.0 + 0.5);
+    return (a << 24) | (r << 16) | (g << 8) | b;
+  };
+
+  int reqW = static_cast<int>(std::ceil(gridW * sx));
+  int reqH = static_cast<int>(std::ceil(cacheH * sy));
+  uint32_t cOnLayer1 = packColor(ap.colors.colOnLayer1);
+  uint32_t cPrimary = packColor(ap.colors.colPrimary);
+  uint32_t cOnPrimary = packColor(ap.m3.m3onPrimary);
+  uint32_t cOutline = packColor(ap.colors.colOutlineVariant);
+
+  bool valid = sCalCache.surface && sCalCache.vYear == vYear &&
+               sCalCache.vMonth == vMonth && sCalCache.curYear == curYear &&
+               sCalCache.curMonth == curMonth && sCalCache.curDay == curDay &&
+               sCalCache.surfW == reqW && sCalCache.surfH == reqH &&
+               std::abs(sCalCache.scaleX - sx) < 0.001 &&
+               std::abs(sCalCache.scaleY - sy) < 0.001 &&
+               std::abs(sCalCache.rowStep - rowStep) < 0.01 &&
+               std::abs(sCalCache.drawCellH - drawCellH) < 0.01 &&
+               std::abs(sCalCache.fontSize - ap.fontSize.small) < 0.01 &&
+               std::abs(sCalCache.rounding - ap.rounding.small) < 0.01 &&
+               sCalCache.fontFamily == ap.fontFamily.main &&
+               sCalCache.colOnLayer1 == cOnLayer1 &&
+               sCalCache.colPrimary == cPrimary &&
+               sCalCache.colOnPrimary == cOnPrimary &&
+               sCalCache.colOutlineVariant == cOutline;
+
+  if (!valid) {
+    if (!sCalCache.surface || sCalCache.surfW != reqW ||
+        sCalCache.surfH != reqH) {
+      if (sCalCache.surface)
+        cairo_surface_destroy(sCalCache.surface);
+      sCalCache.surface =
+          cairo_image_surface_create(CAIRO_FORMAT_ARGB32, reqW, reqH);
+      sCalCache.surfW = reqW;
+      sCalCache.surfH = reqH;
+    }
+    cairo_surface_set_device_scale(sCalCache.surface, sx, sy);
+    cairo_t *ccr = cairo_create(sCalCache.surface);
+    cairo_set_operator(ccr, CAIRO_OPERATOR_CLEAR);
+    cairo_paint(ccr);
+    cairo_set_operator(ccr, CAIRO_OPERATOR_OVER);
+
+    // Weekday labels
+    ui::UiTextOptions wdopts;
+    wdopts.family = ap.fontFamily.main;
+    wdopts.sizePx = ap.fontSize.small;
+    wdopts.weight = 600;
+    wdopts.align = ui::Align::Center;
+    wdopts.elideRight = false;
+    for (int i = 0; i < 7; ++i) {
+      ui::drawUiText(ccr, kWeekDays[i], ap.colors.colOnLayer1,
+                     Rect{i * (cell + gap), 0.0, cell, 30.0}, wdopts);
+    }
+
+    // 6x7 day matrix (38x38, 5px horizontal & 5px vertical spacing clamped to
+    // fit)
+    int firstWday = weekdayMondayZero(vYear, vMonth, 1);
+    int dim = daysInMonth(vYear, vMonth);
+    int prevM = (vMonth == 0) ? 11 : (vMonth - 1);
+    int prevY = (vMonth == 0) ? (vYear - 1) : vYear;
+    int prevDim = daysInMonth(prevY, prevM);
+
+    for (int row = 0; row < 6; ++row) {
+      for (int col = 0; col < 7; ++col) {
+        int idx = row * 7 + col;
+        int dayNum = 0;
+        int status = 0; // -1 other month, 0 normal, 1 today
+        if (idx < firstWday) {
+          dayNum = prevDim - firstWday + idx + 1;
+          status = -1;
+        } else if (idx < firstWday + dim) {
+          dayNum = idx - firstWday + 1;
+          status = (vYear == curYear && vMonth == curMonth && dayNum == curDay)
+                       ? 1
+                       : 0;
+        } else {
+          dayNum = idx - firstWday - dim + 1;
+          status = -1;
+        }
+        Rect dr{col * (cell + gap), 34.0 + row * rowStep, cell, drawCellH};
+        if (status == 1) {
+          lui::drawRoundedRect(ccr, dr.x, dr.y, dr.w, dr.h, ap.rounding.small,
+                               ap.colors.colPrimary);
+        }
+        Color fg = (status == 1) ? ap.m3.m3onPrimary
+                                 : (status == 0) ? ap.colors.colOnLayer1
+                                                 : ap.colors.colOutlineVariant;
+        ui::UiTextOptions dopts;
+        dopts.family = ap.fontFamily.main;
+        dopts.sizePx = ap.fontSize.small;
+        dopts.weight = (status == 1) ? 600 : 450;
+        dopts.align = ui::Align::Center;
+        dopts.elideRight = false;
+        ui::drawUiText(ccr, std::to_string(dayNum), fg, dr, dopts);
+      }
+    }
+    cairo_destroy(ccr);
+    cairo_surface_flush(sCalCache.surface);
+
+    sCalCache.vYear = vYear;
+    sCalCache.vMonth = vMonth;
+    sCalCache.curYear = curYear;
+    sCalCache.curMonth = curMonth;
+    sCalCache.curDay = curDay;
+    sCalCache.scaleX = sx;
+    sCalCache.scaleY = sy;
+    sCalCache.rowStep = rowStep;
+    sCalCache.drawCellH = drawCellH;
+    sCalCache.fontSize = ap.fontSize.small;
+    sCalCache.rounding = ap.rounding.small;
+    sCalCache.fontFamily = ap.fontFamily.main;
+    sCalCache.colOnLayer1 = cOnLayer1;
+    sCalCache.colPrimary = cPrimary;
+    sCalCache.colOnPrimary = cOnPrimary;
+    sCalCache.colOutlineVariant = cOutline;
   }
+
+  cairo_set_source_surface(cr, sCalCache.surface, gx, wy);
+  cairo_paint(cr);
 }
 
 void drawTodoTab(cairo_t *cr, const BarServices &svc, const Rect &area,

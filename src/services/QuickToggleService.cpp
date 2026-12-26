@@ -463,6 +463,53 @@ uint64_t QuickToggleService::nextWakeupMs(uint64_t nowMs) const {
   return best;
 }
 
+bool QuickToggleService::isToggled(const std::string &type,
+                                   const BarServices &svc) const {
+  if (type == "network") {
+    const auto &net = svc.network.state();
+    return net.ethernet || net.wifiEnabled;
+  }
+  if (type == "bluetooth")
+    return svc.bluetooth.state().enabled;
+  if (type == "idleInhibitor")
+    return extra_.idleInhibitor;
+  if (type == "easyEffects")
+    return extra_.easyEffectsActive;
+  if (type == "nightLight")
+    return svc.brightness.state().tempActive;
+  if (type == "darkMode")
+    return svc.cfg.appearance().m3.darkmode;
+  if (type == "cloudflareWarp")
+    return extra_.cloudflareWarpActive;
+  if (type == "gameMode")
+    return extra_.gameMode;
+  if (type == "onScreenKeyboard")
+    return svc.state.oskOpen;
+  if (type == "mic")
+    return !svc.audio.state().sourceMuted;
+  if (type == "audio")
+    return !svc.audio.state().sinkMuted;
+  if (type == "notifications")
+    return svc.notifications.silent();
+  if (type == "powerProfile")
+    return svc.state.powerProfile != PowerProfileKind::PowerSaver;
+  if (type == "musicRecognition")
+    return extra_.musicRecognitionActive;
+  if (type == "antiFlashbang")
+    return extra_.antiFlashbangShader;
+  if (type == "kdeConnect")
+    return extra_.kdeConnect.hasDevice;
+  if (auto it = manifests_.indexById.find(type);
+      it != manifests_.indexById.end()) {
+    const auto &mf = manifests_.tiles[it->second];
+    if (mf.kind != "toggle")
+      return false;
+    if (auto sit = manifestState_.find(type); sit != manifestState_.end())
+      return sit->second.toggled;
+  }
+  return false;
+}
+
 QuickToggleModel QuickToggleService::modelFor(const std::string &type,
                                               const BarServices &svc) const {
   QuickToggleModel m;

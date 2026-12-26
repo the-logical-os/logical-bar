@@ -1301,10 +1301,22 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
       double oy = m.workspacesRect.y - pad;
       int bufW = std::max(1, static_cast<int>(std::ceil(m.workspacesRect.w + pad * 2.0)));
       int bufH = std::max(1, static_cast<int>(std::ceil(m.workspacesRect.h + pad * 2.0)));
-      cairo_surface_t *offSurf =
-          cairo_image_surface_create(CAIRO_FORMAT_ARGB32, bufW, bufH);
+      // Reuse one offscreen surface across frames: allocating a fresh surface
+      // every animation frame fragments the glibc heap (never returned to OS).
+      static cairo_surface_t *sBlurSurf = nullptr;
+      if (sBlurSurf && (cairo_image_surface_get_width(sBlurSurf) != bufW ||
+                        cairo_image_surface_get_height(sBlurSurf) != bufH)) {
+        cairo_surface_destroy(sBlurSurf);
+        sBlurSurf = nullptr;
+      }
+      if (!sBlurSurf)
+        sBlurSurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, bufW, bufH);
+      cairo_surface_t *offSurf = sBlurSurf;
       if (offSurf && cairo_surface_status(offSurf) == CAIRO_STATUS_SUCCESS) {
         cairo_t *offCr = cairo_create(offSurf);
+        cairo_set_operator(offCr, CAIRO_OPERATOR_CLEAR);
+        cairo_paint(offCr);
+        cairo_set_operator(offCr, CAIRO_OPERATOR_OVER);
         cairo_translate(offCr, -ox, -oy);
         drawRegularWorkspaces(offCr);
         cairo_destroy(offCr);
@@ -1326,8 +1338,6 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
         cairo_paint_with_alpha(cr, wsAlpha);
         cairo_restore(cr);
       }
-      if (offSurf)
-        cairo_surface_destroy(offSurf);
     }
 
     // Special workspace pill overlay (expressive M3E spring slide + scale + crisp alpha)

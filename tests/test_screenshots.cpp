@@ -1,3 +1,4 @@
+#include <fstream>
 #include "bar/BarPopups.hpp"
 #include "bar/BarState.hpp"
 #include "bar/BarWindowRender.hpp"

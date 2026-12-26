@@ -85,6 +85,25 @@ inline void configureCrispContext(cairo_t *cr, PangoContext *ctx, bool hintOn) {
   pango_cairo_context_set_font_options(ctx, slot);
 }
 
+// Pango/fontconfig cache a fontset + scaled glyphs per distinct CTM. Animated
+// cairo_scale() therefore creates a new cached font per frame (unbounded
+// growth). Snap uniform CTM scale to 1/32 steps about (ox, oy) so the set of
+// matrices pango ever sees is small and bounded.
+inline void quantizeCtmScale(cairo_t *cr, double ox, double oy) {
+  cairo_matrix_t m;
+  cairo_get_matrix(cr, &m);
+  double s = std::hypot(m.xx, m.yx);
+  if (s <= 1e-4)
+    return;
+  double q = std::max(1.0 / 32.0, std::round(s * 32.0) / 32.0);
+  if (std::abs(q - s) < 1e-9)
+    return;
+  double k = q / s;
+  cairo_translate(cr, ox, oy);
+  cairo_scale(cr, k, k);
+  cairo_translate(cr, -ox, -oy);
+}
+
 PangoLayout *acquireLayout(cairo_t *cr, bool hintOn) {
   if (!cr)
     return nullptr;
@@ -444,14 +463,19 @@ Vec2 measureUiText(cairo_t *cr, const std::string &text,
     safeStorage = lui::sanitizeUtf8(text);
     safe = safeStorage;
   }
+  cairo_save(useCr);
+  quantizeCtmScale(useCr, 0.0, 0.0);
   PangoLayout *layout = acquireLayout(useCr, true);
-  if (!layout)
+  if (!layout) {
+    cairo_restore(useCr);
     return {0.0, 0.0};
+  }
   pango_layout_set_font_description(
       layout, getTextFontDesc(family, sizePx, weight, widthAxis));
   pango_layout_set_text(layout, safe.data(), static_cast<int>(safe.size()));
   int w = 0, h = 0;
   pango_layout_get_pixel_size(layout, &w, &h);
+  cairo_restore(useCr);
   return {static_cast<double>(w), static_cast<double>(h)};
 }
 
@@ -459,6 +483,32 @@ Vec2 measureUiTextWrapped(const std::string &text, const std::string &family,
                           double sizePx, double maxWidth, int weight) {
   if (text.empty())
     return {0.0, 0.0};
+
+  struct WrappedKey {
+    std::string text;
+    std::string family;
+    int64_t sizeQ;
+    int64_t maxWQ;
+    int weight;
+    bool operator==(const WrappedKey &o) const = default;
+  };
+  struct WrappedKeyHash {
+    size_t operator()(const WrappedKey &k) const noexcept {
+      size_t h = std::hash<std::string>{}(k.text);
+      h ^= std::hash<std::string>{}(k.family) + 0x9e3779b9 + (h << 6) + (h >> 2);
+      h ^= std::hash<int64_t>{}(k.sizeQ) + 0x9e3779b9 + (h << 6) + (h >> 2);
+      h ^= std::hash<int64_t>{}(k.maxWQ) + 0x9e3779b9 + (h << 6) + (h >> 2);
+      h ^= std::hash<int>{}(k.weight) + 0x9e3779b9 + (h << 6) + (h >> 2);
+      return h;
+    }
+  };
+  static std::unordered_map<WrappedKey, Vec2, WrappedKeyHash> sCache;
+
+  WrappedKey key{text, family, static_cast<int64_t>(std::llround(sizePx * 100.0)),
+                 static_cast<int64_t>(std::llround(maxWidth * 100.0)), weight};
+  if (auto it = sCache.find(key); it != sCache.end())
+    return it->second;
+
   cairo_t *cr = gScratchMeasure.get();
   if (!cr)
     return {0.0, 0.0};
@@ -480,7 +530,11 @@ Vec2 measureUiTextWrapped(const std::string &text, const std::string &family,
   pango_layout_set_text(layout, safe.data(), static_cast<int>(safe.size()));
   int w = 0, h = 0;
   pango_layout_get_pixel_size(layout, &w, &h);
-  return {static_cast<double>(w), static_cast<double>(h)};
+  Vec2 res{static_cast<double>(w), static_cast<double>(h)};
+  if (sCache.size() >= 512)
+    sCache.clear();
+  sCache.emplace(std::move(key), res);
+  return res;
 }
 
 void drawUiText(cairo_t *cr, const std::string &text, const Color &color,
@@ -495,6 +549,7 @@ void drawUiText(cairo_t *cr, const std::string &text, const Color &color,
   }
 
   cairo_save(cr);
+  quantizeCtmScale(cr, box.x, box.y);
   PangoLayout *layout = acquireLayout(cr, true);
   if (!layout) {
     cairo_restore(cr);
@@ -566,6 +621,7 @@ void drawSymbol(cairo_t *cr, const std::string &name, double iconSizePx,
                  : static_cast<int>(std::round(360.0 + 180.0 * qFill));
 
   cairo_save(cr);
+  quantizeCtmScale(cr, cx, cy);
   PangoLayout *layout = acquireLayout(cr, false);
   if (!layout) {
     cairo_restore(cr);
@@ -770,48 +826,84 @@ void drawClippedFilledCircularProgress(cairo_t *cr, double cx, double cy,
   double arcR = r - lineWidth * 0.5 - (accountForLightBleeding ? 0.5 : 0.0);
   constexpr double kPi = 3.14159265358979323846;
 
-  cairo_save(cr);
-  cairo_push_group(cr);
+  // Reuse a scratch surface instead of cairo_push_group so we don't allocate a
+  // temporary Pixman surface on every frame for the DEST_OUT icon punch-out.
+  cairo_matrix_t ctm{};
+  cairo_get_matrix(cr, &ctm);
+  double sx = std::max(1.0, std::hypot(ctm.xx, ctm.yx));
+  double sy = std::max(1.0, std::hypot(ctm.xy, ctm.yy));
+  double pad = r + std::max(2.0, lineWidth);
+  int reqW = static_cast<int>(std::ceil((pad * 2.0) * sx));
+  int reqH = static_cast<int>(std::ceil((pad * 2.0) * sy));
+
+  struct ScratchGroup {
+    cairo_surface_t *surface = nullptr;
+    int w = 0;
+    int h = 0;
+    ~ScratchGroup() {
+      if (surface)
+        cairo_surface_destroy(surface);
+    }
+  };
+  static ScratchGroup sScratch;
+  if (!sScratch.surface || sScratch.w < reqW || sScratch.h < reqH) {
+    if (sScratch.surface)
+      cairo_surface_destroy(sScratch.surface);
+    sScratch.w = std::max(reqW, sScratch.w);
+    sScratch.h = std::max(reqH, sScratch.h);
+    sScratch.surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+                                                  sScratch.w, sScratch.h);
+  }
+  cairo_surface_set_device_scale(sScratch.surface, sx, sy);
+  cairo_t *gcr = cairo_create(sScratch.surface);
+  cairo_set_operator(gcr, CAIRO_OPERATOR_CLEAR);
+  cairo_paint(gcr);
+  cairo_set_operator(gcr, CAIRO_OPERATOR_OVER);
 
   // Clip to full circle
-  cairo_new_path(cr);
-  cairo_arc(cr, cx, cy, r, 0.0, 2.0 * kPi);
-  cairo_clip(cr);
+  cairo_new_path(gcr);
+  cairo_arc(gcr, pad, pad, r, 0.0, 2.0 * kPi);
+  cairo_clip(gcr);
 
   // Track circle
-  lui::setColor(cr, colSecondary);
-  cairo_new_path(cr);
-  cairo_arc(cr, cx, cy, r, 0.0, 2.0 * kPi);
-  cairo_fill(cr);
+  lui::setColor(gcr, colSecondary);
+  cairo_new_path(gcr);
+  cairo_arc(gcr, pad, pad, r, 0.0, 2.0 * kPi);
+  cairo_fill(gcr);
 
   // Progress wedge + round stroke matching ShapePath in QML
   if (v > 0.001) {
     double startA = -0.5 * kPi;
     double endA = startA + v * 2.0 * kPi;
-    cairo_new_path(cr);
+    cairo_new_path(gcr);
     if (v >= 0.999) {
-      cairo_arc(cr, cx, cy, std::max(0.5, arcR), 0.0, 2.0 * kPi);
+      cairo_arc(gcr, pad, pad, std::max(0.5, arcR), 0.0, 2.0 * kPi);
     } else {
-      cairo_move_to(cr, cx, cy);
-      cairo_arc(cr, cx, cy, std::max(0.5, arcR), startA, endA);
-      cairo_close_path(cr);
+      cairo_move_to(gcr, pad, pad);
+      cairo_arc(gcr, pad, pad, std::max(0.5, arcR), startA, endA);
+      cairo_close_path(gcr);
     }
-    lui::setColor(cr, colPrimary);
-    cairo_fill_preserve(cr);
-    cairo_set_line_width(cr, lineWidth);
-    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-    cairo_stroke(cr);
+    lui::setColor(gcr, colPrimary);
+    cairo_fill_preserve(gcr);
+    cairo_set_line_width(gcr, lineWidth);
+    cairo_set_line_cap(gcr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(gcr, CAIRO_LINE_JOIN_ROUND);
+    cairo_stroke(gcr);
   }
 
   // Punch out MaterialSymbol with DEST_OUT
   if (!iconName.empty()) {
-    cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
-    drawSymbol(cr, iconName, iconSize, Color{1, 1, 1, 1}, cx, cy, 1.0, 600);
+    cairo_set_operator(gcr, CAIRO_OPERATOR_DEST_OUT);
+    drawSymbol(gcr, iconName, iconSize, Color{1, 1, 1, 1}, pad, pad, 1.0, 600);
   }
 
-  cairo_pop_group_to_source(cr);
-  cairo_paint(cr);
+  cairo_destroy(gcr);
+  cairo_surface_flush(sScratch.surface);
+
+  cairo_save(cr);
+  cairo_set_source_surface(cr, sScratch.surface, cx - pad, cy - pad);
+  cairo_rectangle(cr, cx - pad, cy - pad, pad * 2.0, pad * 2.0);
+  cairo_fill(cr);
   cairo_restore(cr);
 }
 

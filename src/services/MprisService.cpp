@@ -7,11 +7,34 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <vector>
 
 namespace lbar {
 
 namespace {
+
+std::mutex gMprisBusMutex;
+sd_bus *gMprisUserBus = nullptr;
+
+sd_bus *acquireMprisUserBus() {
+  if (!gMprisUserBus) {
+    if (sd_bus_open_user(&gMprisUserBus) < 0 || !gMprisUserBus) {
+      gMprisUserBus = nullptr;
+      return nullptr;
+    }
+    // Short 250ms per-call timeout keeps stuck players from stalling updates.
+    sd_bus_set_method_call_timeout(gMprisUserBus, 250000ULL);
+  }
+  return gMprisUserBus;
+}
+
+void resetMprisUserBus() {
+  if (gMprisUserBus) {
+    sd_bus_unref(gMprisUserBus);
+    gMprisUserBus = nullptr;
+  }
+}
 
 void parseMetadataDict(sd_bus_message *msg, MprisState &cur) {
   if (sd_bus_message_enter_container(msg, 'a', "{sv}") < 0)
@@ -422,17 +445,16 @@ void MprisService::refresh() {
 
   runner_.runJob(
       [result]() {
-        sd_bus *bus = nullptr;
-        if (sd_bus_open_user(&bus) < 0 || !bus)
+        std::lock_guard<std::mutex> lock(gMprisBusMutex);
+        sd_bus *bus = acquireMprisUserBus();
+        if (!bus)
           return;
-        // Short 250ms per-call timeout keeps stuck players from stalling updates.
-        sd_bus_set_method_call_timeout(bus, 250000ULL);
 
         sd_bus_message *reply = nullptr;
         if (sd_bus_call_method(bus, "org.freedesktop.DBus",
                                "/org/freedesktop/DBus", "org.freedesktop.DBus",
                                "ListNames", nullptr, &reply, "") < 0) {
-          sd_bus_unref(bus);
+          resetMprisUserBus();
           return;
         }
 
@@ -492,8 +514,6 @@ void MprisService::refresh() {
 
           result->players.push_back(std::move(cur));
         }
-
-        sd_bus_unref(bus);
       },
       [this, alive, result]() {
         if (!*alive)

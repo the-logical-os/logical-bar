@@ -1059,10 +1059,11 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
     constexpr double kSectionGap = 10.0;
     constexpr double kSilentHdrH = 24.0;
     constexpr double kCardPad = 8.0;
+    constexpr double kCardPadX = 14.0;
     constexpr double kIconSz = 36.0;
     constexpr double kIconGap = 12.0;
-    constexpr double kTxOff = kCardPad + kIconSz + kIconGap; // 62.0
-    const double textColW = std::max(80.0, listRect.w - kTxOff - kCardPad);
+    constexpr double kTxOff = kCardPadX + kIconSz + kIconGap; // 62.0
+    const double textColW = std::max(80.0, listRect.w - kTxOff - kCardPadX);
     constexpr double kPi = 3.14159265358979323846;
 
     std::vector<SectionLayout> sections;
@@ -1224,7 +1225,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
               22.0 + 4.0 + 20.0 +
               (il.fullBodyH > 0.0 ? (4.0 + il.fullBodyH) : 0.0) +
               (il.thumb ? 72.0 : 0.0) + il.actionRowH;
-          gl.expH = kCardPad * 2.0 + std::max(kIconSz, expContentH);
+          gl.expH = 12.0 * 2.0 + std::max(kIconSz, expContentH);
           gl.cardH = gl.colH * (1.0 - gl.expFrac) + gl.expH * gl.expFrac;
           gl.items.push_back(il);
         }
@@ -1341,7 +1342,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
           double iconY = multi ? (iconColY * (1.0 - gl.expFrac) +
                                   iconExpY * gl.expFrac)
                                : iconColY;
-          Rect iconR{crRect.x + kCardPad, iconY, kIconSz, kIconSz};
+          Rect iconR{crRect.x + kCardPadX, iconY, kIconSz, kIconSz};
           lui::drawRoundedRect(cr, iconR.x, iconR.y, iconR.w, iconR.h,
                                kIconSz * 0.5, ap.colors.colSecondaryContainer);
           cairo_surface_t *ico = nullptr;
@@ -1400,7 +1401,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                                   .x;
             double expW = std::max(44.0, cntTextW + 26.0);
             double expH = 22.0;
-            Rect expR{crRect.x + crRect.w - kCardPad - expW,
+            Rect expR{crRect.x + crRect.w - kCardPadX - expW,
                       hdrY + (gl.headerH - expH) * 0.5, expW, expH};
             lui::drawRoundedRect(cr, expR.x, expR.y, expR.w, expR.h, expH * 0.5,
                                  expBg);
@@ -1534,7 +1535,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
 
                 // Optional 36x36 rounded-square thumbnail in the left icon column
                 if (il.thumb) {
-                  Rect thumbR{crRect.x + kCardPad + il.dismissX, rowTopY,
+                  Rect thumbR{crRect.x + kCardPadX + il.dismissX, rowTopY,
                               kIconSz, kIconSz};
                   drawRoundedThumbnail(cr, il.thumb, thumbR, 8.0, eOp);
                 }
@@ -1699,7 +1700,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             const auto &il = gl.items[0];
             const auto &n = *il.entry;
             double chevSz = 24.0;
-            Rect expR{crRect.x + crRect.w - kCardPad - chevSz, hdrY, chevSz,
+            Rect expR{crRect.x + crRect.w - kCardPadX - chevSz, hdrY, chevSz,
                       chevSz};
             lui::drawRoundedRect(cr, expR.x, expR.y, expR.w, expR.h,
                                  chevSz * 0.5, expBg);

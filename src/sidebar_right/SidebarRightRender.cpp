@@ -1159,8 +1159,10 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                             il.fullBodyH * il.itemExpFrac;
             il.actionRowH =
                 (!il.realActions.empty()) ? (32.0 * il.itemExpFrac) : 0.0;
+            double metaShiftH = 18.0 * il.itemExpFrac;
             double contentH =
-                20.0 + (il.shownBodyH > 0.0 ? (4.0 + il.shownBodyH) : 0.0) +
+                metaShiftH + 20.0 +
+                (il.shownBodyH > 0.0 ? (4.0 + il.shownBodyH) : 0.0) +
                 il.actionRowH;
             il.expandedH =
                 12.0 + std::max(contentH, il.thumb ? 36.0 : 0.0) + 12.0;
@@ -1583,48 +1585,72 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                                  il.itemExpFrac * kPi);
                 }
 
-                // Top row text: bold summary • itemTime
+                // Top row text: collapsed `title • time`; expanded moves `time` to top metadata line and `title` below
                 std::string itemTime =
                     (n.timeMs > 0)
                         ? friendlyNotifTimeString(n.timeMs, nowUnixMs)
                         : "";
                 std::string dotItemTime =
                     itemTime.empty() ? "" : (" • " + itemTime);
-                double itTimeW =
-                    dotItemTime.empty()
-                        ? 0.0
-                        : ui::measureUiText(cr, dotItemTime, ap.fontFamily.main,
-                                            kMetaPx, 400)
-                                  .x +
-                              2.0;
                 double maxSubW = std::max(30.0, (closeR.x - 6.0) - rowTx);
-                double sumAvail = std::max(16.0, maxSubW - itTimeW);
-                double sumW =
-                    std::min(sumAvail, ui::measureUiText(cr, n.summary,
-                                                         ap.fontFamily.main,
-                                                         kTitlePx, 600)
-                                               .x +
-                                           2.0);
-                ui::UiTextOptions so;
-                so.family = ap.fontFamily.main;
-                so.sizePx = kTitlePx;
-                so.weight = 600;
-                so.alpha = eOp;
-                ui::drawUiText(cr, n.summary, ap.colors.colOnLayer2,
-                               Rect{rowTx, rowTopY, sumW, 20.0}, so);
-                if (!dotItemTime.empty()) {
+                double curY = rowTopY;
+
+                if (il.itemExpFrac < 0.5) {
+                  double colTOp = eOp * (1.0 - il.itemExpFrac * 2.0);
+                  double itTimeW =
+                      dotItemTime.empty()
+                          ? 0.0
+                          : ui::measureUiText(cr, dotItemTime,
+                                              ap.fontFamily.main, kMetaPx, 400)
+                                    .x +
+                                2.0;
+                  double sumAvail = std::max(16.0, maxSubW - itTimeW);
+                  double sumW =
+                      std::min(sumAvail, ui::measureUiText(cr, n.summary,
+                                                           ap.fontFamily.main,
+                                                           kTitlePx, 600)
+                                                 .x +
+                                             2.0);
+                  ui::UiTextOptions so;
+                  so.family = ap.fontFamily.main;
+                  so.sizePx = kTitlePx;
+                  so.weight = 600;
+                  so.alpha = colTOp;
+                  ui::drawUiText(cr, n.summary, ap.colors.colOnLayer2,
+                                 Rect{rowTx, rowTopY, sumW, 20.0}, so);
+                  if (!dotItemTime.empty()) {
+                    ui::UiTextOptions to;
+                    to.family = ap.fontFamily.main;
+                    to.sizePx = kMetaPx;
+                    to.weight = 400;
+                    to.alpha = colTOp;
+                    ui::drawUiText(cr, dotItemTime, ap.colors.colSubtext,
+                                   Rect{rowTx + sumW, rowTopY, itTimeW, 20.0},
+                                   to);
+                  }
+                } else {
+                  double expTOp = eOp * ((il.itemExpFrac - 0.5) * 2.0);
+                  std::string metaLine = itemTime.empty() ? gl.g.appName : itemTime;
                   ui::UiTextOptions to;
                   to.family = ap.fontFamily.main;
                   to.sizePx = kMetaPx;
                   to.weight = 400;
-                  to.alpha = eOp;
-                  ui::drawUiText(cr, dotItemTime, ap.colors.colSubtext,
-                                 Rect{rowTx + sumW, rowTopY, itTimeW, 20.0},
-                                 to);
+                  to.alpha = expTOp;
+                  ui::drawUiText(cr, metaLine, ap.colors.colSubtext,
+                                 Rect{rowTx, rowTopY, maxSubW, 18.0}, to);
+                  ui::UiTextOptions so;
+                  so.family = ap.fontFamily.main;
+                  so.sizePx = kTitlePx;
+                  so.weight = 600;
+                  so.alpha = expTOp;
+                  ui::drawUiText(cr, n.summary, ap.colors.colOnLayer2,
+                                 Rect{rowTx, rowTopY + 18.0 * il.itemExpFrac,
+                                      textColW, 20.0},
+                                 so);
                 }
 
                 // Wrapped body
-                double curY = rowTopY + 20.0;
+                curY = rowTopY + 18.0 * il.itemExpFrac + 20.0;
                 if (il.shownBodyH > 0.0 && !n.body.empty()) {
                   curY += 3.0;
                   ui::UiTextOptions bo;

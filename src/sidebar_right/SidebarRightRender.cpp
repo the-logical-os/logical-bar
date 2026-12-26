@@ -1161,7 +1161,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
             il.stepAfter =
                 (k + 1 < nItems)
                     ? (((k < 1) ? 3.0 : 0.0) * (1.0 - gl.expFrac) +
-                       1.0 * gl.expFrac)
+                       2.0 * gl.expFrac)
                     : 0.0;
             auto dit = vs.notifItemDismissX.find(n->id);
             il.dismissX =
@@ -1172,7 +1172,7 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
               itemsCollapsedH += il.collapsedH;
             }
             if (k > 0)
-              itemsExpandedH += 1.0;
+              itemsExpandedH += 2.0;
             itemsExpandedH += il.expandedH;
             gl.items.push_back(il);
           }
@@ -1436,8 +1436,8 @@ void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
                     cr, ap.colors.colOutlineVariant.withAlpha(
                             0.22 * gl.expFrac * itemAlpha));
                 cairo_set_line_width(cr, 1.0);
-                cairo_move_to(cr, crRect.x + kCardPad, iy - 0.5);
-                cairo_line_to(cr, crRect.x + crRect.w - kCardPad, iy - 0.5);
+                cairo_move_to(cr, crRect.x + kCardPad, iy - 1.0);
+                cairo_line_to(cr, crRect.x + crRect.w - kCardPad, iy - 1.0);
                 cairo_stroke(cr);
                 cairo_restore(cr);
               }

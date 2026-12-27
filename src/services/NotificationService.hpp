@@ -6,6 +6,10 @@
 #include <unordered_set>
 #include <vector>
 
+struct sd_bus;
+struct sd_bus_slot;
+struct sd_bus_message;
+
 namespace lbar {
 
 struct NotificationAction {
@@ -42,6 +46,8 @@ public:
   void save();
   int inotifyFd() const { return inotifyFd_; }
   void processInotifyEvents();
+  int busFd() const;
+  void processBusEvents();
 
   const std::vector<NotificationEntry> &list() const { return list_; }
   std::vector<NotificationGroupData> groupsByApp() const;
@@ -66,6 +72,15 @@ private:
   void saveClearedState() const;
   bool recordDismissed(const NotificationEntry &n);
   void writeFile();
+  void initDbus();
+  void shutdownDbus();
+  void queryRemoteDnd();
+  void pushRemoteDnd(bool enabled);
+  void applyRemoteDnd(bool enabled);
+  static int onDndChangedSignal(sd_bus_message *m, void *userdata,
+                                void *ret_error);
+  static int onNameOwnerChangedSignal(sd_bus_message *m, void *userdata,
+                                      void *ret_error);
 
   std::string dirPath_;
   std::string filePath_;
@@ -78,6 +93,9 @@ private:
   int inotifyFd_ = -1;
   int wd_ = -1;
   uint64_t suppressReloadUntilMs_ = 0;
+  sd_bus *bus_ = nullptr;
+  sd_bus_slot *dndSignalSlot_ = nullptr;
+  sd_bus_slot *ownerSignalSlot_ = nullptr;
 };
 
 } // namespace lbar

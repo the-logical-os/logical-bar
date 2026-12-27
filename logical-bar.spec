@@ -1,5 +1,5 @@
 Name:           logical-bar
-Version:        1.3.7
+Version:        1.3.18
 # ALWAYS change this index after rebuilding
 Release:        1%{?dist}
 Summary:        Pure C++20 top bar and sliding sidebars replicating illogical-impulse

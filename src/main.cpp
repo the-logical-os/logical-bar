@@ -296,6 +296,7 @@ int main(int argc, char **argv) {
     int todoFd = svc.todo.inotifyFd();
     int recFd = svc.recording.inotifyFd();
     int notifFd = svc.notifications.inotifyFd();
+    int notifBusFd = svc.notifications.busFd();
     int runnerFd = svc.runner.wakeupFd();
     int pkgFd = svc.packages.wakeupFd();
     int trayFd = svc.tray.busFd();
@@ -314,6 +315,7 @@ int main(int argc, char **argv) {
     addFd(todoFd);
     addFd(recFd);
     addFd(notifFd);
+    addFd(notifBusFd);
     addFd(runnerFd);
     addFd(pkgFd);
     addFd(trayFd);
@@ -338,6 +340,8 @@ int main(int argc, char **argv) {
           svc.tray.processBusEvents();
         else if (p.fd == mprisFd)
           svc.mpris.processBusEvents();
+        else if (p.fd == notifBusFd)
+          svc.notifications.processBusEvents();
         else if (p.fd == specFd)
           svc.spectrum.processEvents();
         else if (p.fd == hyprFd)

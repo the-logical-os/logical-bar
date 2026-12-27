@@ -2,8 +2,10 @@
 #include "core/Types.hpp"
 
 #include <nlohmann/json.hpp>
+#include <systemd/sd-bus.h>
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -12,6 +14,12 @@
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
+
+namespace {
+constexpr const char *kNotifBusName = "org.freedesktop.Notifications";
+constexpr const char *kNotifObjectPath = "/org/freedesktop/Notifications";
+constexpr const char *kNotifCustomIface = "org.logical.Notifications";
+} // namespace
 
 namespace lbar {
 
@@ -103,6 +111,7 @@ bool NotificationService::recordDismissed(const NotificationEntry &n) {
 }
 
 NotificationService::~NotificationService() {
+  shutdownDbus();
   if (inotifyFd_ >= 0) {
     close(inotifyFd_);
     inotifyFd_ = -1;
@@ -123,6 +132,122 @@ void NotificationService::init() {
     wd_ = inotify_add_watch(inotifyFd_, dirPath_.c_str(),
                             IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE);
   }
+  initDbus();
+}
+
+void NotificationService::initDbus() {
+  shutdownDbus();
+  if (sd_bus_open_user(&bus_) < 0 || !bus_) {
+    bus_ = nullptr;
+    return;
+  }
+  sd_bus_set_method_call_timeout(bus_, 250000ULL);
+
+  sd_bus_add_match(
+      bus_, &dndSignalSlot_,
+      "type='signal',interface='org.logical.Notifications',"
+      "member='DndChanged',path='/org/freedesktop/Notifications'",
+      reinterpret_cast<sd_bus_message_handler_t>(&NotificationService::onDndChangedSignal),
+      this);
+
+  sd_bus_add_match(
+      bus_, &ownerSignalSlot_,
+      "type='signal',sender='org.freedesktop.DBus',"
+      "interface='org.freedesktop.DBus',member='NameOwnerChanged',"
+      "path='/org/freedesktop/DBus',arg0='org.freedesktop.Notifications'",
+      reinterpret_cast<sd_bus_message_handler_t>(&NotificationService::onNameOwnerChangedSignal),
+      this);
+
+  queryRemoteDnd();
+}
+
+void NotificationService::shutdownDbus() {
+  if (dndSignalSlot_) {
+    sd_bus_slot_unref(dndSignalSlot_);
+    dndSignalSlot_ = nullptr;
+  }
+  if (ownerSignalSlot_) {
+    sd_bus_slot_unref(ownerSignalSlot_);
+    ownerSignalSlot_ = nullptr;
+  }
+  if (bus_) {
+    sd_bus_unref(bus_);
+    bus_ = nullptr;
+  }
+}
+
+int NotificationService::busFd() const {
+  return bus_ ? sd_bus_get_fd(bus_) : -1;
+}
+
+void NotificationService::processBusEvents() {
+  if (!bus_)
+    return;
+  while (sd_bus_process(bus_, nullptr) > 0) {
+  }
+}
+
+void NotificationService::queryRemoteDnd() {
+  if (!bus_)
+    return;
+  sd_bus_message *reply = nullptr;
+  sd_bus_error err = SD_BUS_ERROR_NULL;
+  int r = sd_bus_call_method(bus_, kNotifBusName, kNotifObjectPath,
+                             kNotifCustomIface, "GetDnd", &err, &reply, "");
+  if (r >= 0 && reply) {
+    int enabled = 0;
+    if (sd_bus_message_read(reply, "b", &enabled) >= 0) {
+      applyRemoteDnd(enabled != 0);
+    }
+  }
+  sd_bus_error_free(&err);
+  if (reply)
+    sd_bus_message_unref(reply);
+}
+
+void NotificationService::pushRemoteDnd(bool enabled) {
+  if (!bus_)
+    return;
+  sd_bus_error err = SD_BUS_ERROR_NULL;
+  int val = enabled ? 1 : 0;
+  sd_bus_call_method(bus_, kNotifBusName, kNotifObjectPath, kNotifCustomIface,
+                     "SetDnd", &err, nullptr, "b", val);
+  sd_bus_error_free(&err);
+}
+
+void NotificationService::applyRemoteDnd(bool enabled) {
+  if (silent_ == enabled)
+    return;
+  silent_ = enabled;
+  if (onChanged)
+    onChanged();
+}
+
+int NotificationService::onDndChangedSignal(sd_bus_message *m, void *userdata,
+                                            void *ret_error) {
+  (void)ret_error;
+  auto *self = static_cast<NotificationService *>(userdata);
+  int enabled = 0;
+  if (self && sd_bus_message_read(m, "b", &enabled) >= 0) {
+    self->applyRemoteDnd(enabled != 0);
+  }
+  return 0;
+}
+
+int NotificationService::onNameOwnerChangedSignal(sd_bus_message *m,
+                                                  void *userdata,
+                                                  void *ret_error) {
+  (void)ret_error;
+  auto *self = static_cast<NotificationService *>(userdata);
+  const char *name = nullptr;
+  const char *oldOwner = nullptr;
+  const char *newOwner = nullptr;
+  if (self &&
+      sd_bus_message_read(m, "sss", &name, &oldOwner, &newOwner) >= 0 && name &&
+      std::strcmp(name, kNotifBusName) == 0 && newOwner && *newOwner != '\0') {
+    self->queryRemoteDnd();
+  }
+  return 0;
 }
 
 void NotificationService::processInotifyEvents() {
@@ -272,6 +397,7 @@ std::vector<NotificationGroupData> NotificationService::groupsByApp() const {
 
 void NotificationService::setSilent(bool s) {
   silent_ = s;
+  pushRemoteDnd(s);
   if (onChanged)
     onChanged();
 }

@@ -1,7 +1,7 @@
 Name:           logical-bar
 Version:        1.3.20
 # ALWAYS change this index after rebuilding
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Pure C++20 top bar and sliding sidebars replicating illogical-impulse
 
 License:        GPL-3.0-or-later
@@ -22,6 +22,7 @@ BuildRequires:  pkgconfig(gdk-pixbuf-2.0)
 BuildRequires:  pkgconfig(libpng)
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  cmake(nlohmann_json)
+BuildRequires:  pkgconfig(wayland-protocols)
 
 Requires:       logical-ui%{?_isa} >= 1.0
 Requires:       curl

@@ -93,38 +93,40 @@ int weekdayMondayZero(int year, int month0, int day) {
 }
 
 
-void drawSwitchRow(cairo_t *cr, const AppearancePalette &ap, const Rect &r,
+void drawSwitchRow(ltk::Painter &p, const AppearancePalette &ap, const Rect &r,
                    const std::string &icon, const std::string &label,
                    bool checked, double hov, double press) {
   if (hov > 0.01) {
-    lui::drawRoundedRect(
-        cr, r.x, r.y, r.w, r.h, ap.rounding.small,
+    p.fillRoundedRect(
+        r, ltk::CornerRadii(ap.rounding.small),
         ap.colors.colLayer2Hover.withAlpha(ap.colors.colLayer2Hover.a * hov));
   }
-  ui::drawSymbol(cr, icon, ap.fontSize.larger, ap.colors.colOnLayer1,
+  ui::drawSymbol(p, icon, ap.fontSize.larger, ap.colors.colOnLayer1,
                  r.x + 18.0, r.y + r.h * 0.5, 0.0);
   ui::UiTextOptions topts;
   topts.family = ap.fontFamily.main;
   topts.sizePx = ap.fontSize.normal;
   topts.weight = 450;
-  ui::drawUiText(cr, label, ap.colors.colOnLayer1,
+  ui::drawUiText(p, label, ap.colors.colOnLayer1,
                  Rect{r.x + 40.0, r.y, r.w - 104.0, r.h}, topts);
 
   double sw = 48.0, sh = 28.0;
   double sx = r.x + r.w - sw - 6.0;
   double sy = r.y + (r.h - sh) * 0.5;
   Color trackCol = checked ? ap.colors.colPrimary : ap.colors.colLayer3;
-  Color borderCol =
-      checked ? Color{0, 0, 0, 0} : ap.colors.colOutlineVariant;
-  lui::drawRoundedRect(cr, sx, sy, sw, sh, sh * 0.5, trackCol, borderCol,
-                       checked ? 0.0 : 1.5);
+  p.fillRoundedRect(Rect{sx, sy, sw, sh}, ltk::CornerRadii(sh * 0.5), trackCol);
+  if (!checked) {
+    p.strokeRoundedRect(Rect{sx, sy, sw, sh}, ltk::CornerRadii(sh * 0.5),
+                        ap.colors.colOutlineVariant, 1.5);
+  }
   double knobSz = checked ? (20.0 + press * 2.0) : (14.0 + press * 2.0);
   double kx = checked ? (sx + sw - knobSz - 4.0) : (sx + 7.0);
   double ky = sy + (sh - knobSz) * 0.5;
   Color knobCol = checked ? ap.colors.colOnPrimary : ap.m3.m3outline;
-  lui::drawRoundedRect(cr, kx, ky, knobSz, knobSz, knobSz * 0.5, knobCol);
+  p.fillRoundedRect(Rect{kx, ky, knobSz, knobSz},
+                    ltk::CornerRadii(knobSz * 0.5), knobCol);
   if (checked) {
-    ui::drawSymbol(cr, "check", 13.0, ap.colors.colPrimary, kx + knobSz * 0.5,
+    ui::drawSymbol(p, "check", 13.0, ap.colors.colPrimary, kx + knobSz * 0.5,
                    ky + knobSz * 0.5, 0.0, 600);
   }
 }
@@ -162,7 +164,7 @@ buildToggleRows(const std::vector<QuickToggleEntry> &list, int columns,
 }
 
 
-void drawSystemButtonRow(cairo_t *cr, const BarServices &svc, const Rect &area,
+void drawSystemButtonRow(ltk::Painter &p, const BarServices &svc, const Rect &area,
                          SidebarRightViewState &vs) {
   const auto &ap = svc.cfg.appearance();
   const auto &cfg = svc.cfg.config();
@@ -171,39 +173,34 @@ void drawSystemButtonRow(cairo_t *cr, const BarServices &svc, const Rect &area,
   std::string upText = "Up " + (svc.resources.data().uptimeFormatted.empty()
                                     ? std::string("0m")
                                     : svc.resources.data().uptimeFormatted);
-  double tw = ui::measureUiText(cr, upText, ap.fontFamily.main,
+  double tw = ui::measureUiText(&p, upText, ap.fontFamily.main,
                                 ap.fontSize.normal, 450)
                   .x;
   double upW = 24.0 + 25.0 + 8.0 + tw;
   Rect upRect{area.x, area.y, std::min(upW, area.w - 170.0), area.h};
-  lui::drawRoundedRect(cr, upRect.x, upRect.y, upRect.w, upRect.h,
-                       upRect.h * 0.5, ap.colors.colLayer1);
+  p.fillRoundedRect(upRect, ltk::CornerRadii(upRect.h * 0.5),
+                    ap.colors.colLayer1);
 
   std::string distroSym = svc.sysInfo.data().distroIcon.empty()
                               ? "linux-symbolic"
                               : svc.sysInfo.data().distroIcon;
-  cairo_surface_t *ico =
+  ltk::Image ico =
       const_cast<IconTheme &>(svc.icons)
           .getTintedSymbolicAsset(distroSym, 50, ap.colors.colOnLayer0);
   double ix = upRect.x + 12.0;
   double iy = upRect.y + (upRect.h - 25.0) * 0.5;
-  if (ico) {
-    cairo_save(cr);
-    cairo_translate(cr, ix, iy);
-    double sc = 25.0 / static_cast<double>(cairo_image_surface_get_width(ico));
-    cairo_scale(cr, sc, sc);
-    cairo_set_source_surface(cr, ico, 0, 0);
-    cairo_paint(cr);
-    cairo_restore(cr);
+  if (ico.valid()) {
+    p.drawImage(ico, Rect{ix, iy, 25.0, 25.0}, ltk::ImageFit::Contain,
+                ltk::CornerRadii(0.0));
   } else {
-    ui::drawSymbol(cr, "computer", 20.0, ap.colors.colOnLayer0, ix + 12.5,
+    ui::drawSymbol(p, "computer", 20.0, ap.colors.colOnLayer0, ix + 12.5,
                    upRect.y + upRect.h * 0.5, 0.0);
   }
   ui::UiTextOptions uopts;
   uopts.family = ap.fontFamily.main;
   uopts.sizePx = ap.fontSize.normal;
   uopts.weight = 450;
-  ui::drawUiText(cr, upText, ap.colors.colOnLayer0,
+  ui::drawUiText(p, upText, ap.colors.colOnLayer0,
                  Rect{ix + 33.0, upRect.y, upRect.w - 45.0, upRect.h}, uopts);
 
   // Right ButtonGroup (40px tall, 32x32 buttons with hover & press bounce)
@@ -223,27 +220,27 @@ void drawSystemButtonRow(cairo_t *cr, const BarServices &svc, const Rect &area,
   double gap = 4.0;
   double grpW = btns.size() * btnSz + (btns.size() - 1) * gap + 8.0;
   Rect grpRect{area.x + area.w - grpW, area.y, grpW, area.h};
-  lui::drawRoundedRect(cr, grpRect.x, grpRect.y, grpRect.w, grpRect.h,
-                       grpRect.h * 0.5, ap.colors.colLayer1);
+  p.fillRoundedRect(grpRect, ltk::CornerRadii(grpRect.h * 0.5),
+                    ap.colors.colLayer1);
 
   double bx = grpRect.x + 4.0;
   for (size_t i = 0; i < btns.size(); ++i) {
     const auto &b = btns[i];
     int aid = kAnimSysBase + static_cast<int>(i);
     double h = vs.hoverAnims.hover(aid);
-    double p = vs.hoverAnims.press(aid);
+    double pr = vs.hoverAnims.press(aid);
     Rect br{bx, grpRect.y + 4.0, btnSz, btnSz};
     Color bg = b.toggled
                    ? stateBg(ap.colors.colPrimary, ap.colors.colPrimaryHover,
-                             ap.colors.colPrimaryActive, h, p)
+                             ap.colors.colPrimaryActive, h, pr)
                    : stateBg(Color{0, 0, 0, 0}, ap.colors.colLayer1Hover,
-                             ap.colors.colLayer1Active, h, p);
-    double rad = std::clamp(btnSz * 0.5 - p * 4.0, 6.0, btnSz * 0.5);
+                             ap.colors.colLayer1Active, h, pr);
+    double rad = std::clamp(btnSz * 0.5 - pr * 4.0, 6.0, btnSz * 0.5);
     if (bg.a > 0.001) {
-      lui::drawRoundedRect(cr, br.x, br.y, br.w, br.h, std::max(6.0, rad), bg);
+      p.fillRoundedRect(br, ltk::CornerRadii(std::max(6.0, rad)), bg);
     }
     Color fg = b.toggled ? ap.colors.colOnPrimary : ap.colors.colOnLayer1;
-    ui::drawSymbol(cr, b.icon, 19.0, fg, br.x + br.w * 0.5, br.y + br.h * 0.5,
+    ui::drawSymbol(p, b.icon, 19.0, fg, br.x + br.w * 0.5, br.y + br.h * 0.5,
                    b.toggled ? 1.0 : 0.0);
     // Expand hit zone across vertical pill height and half inter-button gap
     // without overlapping neighbors or changing visual button geometry.
@@ -256,8 +253,8 @@ void drawSystemButtonRow(cairo_t *cr, const BarServices &svc, const Rect &area,
   }
 }
 
-double drawQuickSliders(cairo_t *cr, const BarServices &svc, double x, double y,
-                        double w, SidebarRightViewState &vs) {
+double drawQuickSliders(ltk::Painter &p, const BarServices &svc, double x,
+                        double y, double w, SidebarRightViewState &vs) {
   const auto &cfg = svc.cfg.config();
   const auto &ap = svc.cfg.appearance();
   if (!cfg.quickSlidersEnable)
@@ -273,15 +270,15 @@ double drawQuickSliders(cairo_t *cr, const BarServices &svc, double x, double y,
   double vPad = 6.0;
   double hPad = 12.0;
   double cardH = vPad * 2.0 + count * rowH + (count - 1) * gap;
-  lui::drawRoundedRect(cr, x, y, w, cardH, ap.rounding.normal,
-                       ap.colors.colLayer1);
+  p.fillRoundedRect(Rect{x, y, w, cardH}, ltk::CornerRadii(ap.rounding.normal),
+                    ap.colors.colLayer1);
 
   double sy = y + vPad;
   double sw = w - hPad * 2.0;
   auto drawDragTooltip = [&](const Rect &sr, double normVal,
                              const std::string &lbl) {
     double cx = sr.x + 4.0 + std::clamp(normVal, 0.0, 1.0) * (sr.w - 8.0);
-    ui::drawStyledTooltip(cr, ap, lbl, cx, sr.y - 6.0, false, 160.0, 1.0);
+    ui::drawStyledTooltip(p, ap, lbl, cx, sr.y - 6.0, false, 160.0, 1.0);
   };
 
   if (cfg.quickSlidersShowBrightness) {
@@ -300,7 +297,7 @@ double drawQuickSliders(cairo_t *cr, const BarServices &svc, double x, double y,
     bool drag = vs.draggingSlider &&
                 vs.draggedSliderKind == SrHitKind::SliderBrightness;
     sp.pressed = drag;
-    ui::drawM3Slider(cr, ap, sp);
+    ui::drawM3Slider(p, ap, sp);
     if (drag) {
       std::string lbl = (br.gamma == 100)
                             ? (std::to_string(static_cast<int>(
@@ -321,7 +318,7 @@ double drawQuickSliders(cairo_t *cr, const BarServices &svc, double x, double y,
     bool drag = vs.draggingSlider &&
                 vs.draggedSliderKind == SrHitKind::SliderVolume;
     sp.pressed = drag;
-    ui::drawM3Slider(cr, ap, sp);
+    ui::drawM3Slider(p, ap, sp);
     if (drag) {
       drawDragTooltip(
           sp.rect, sp.value,
@@ -338,7 +335,7 @@ double drawQuickSliders(cairo_t *cr, const BarServices &svc, double x, double y,
     bool drag =
         vs.draggingSlider && vs.draggedSliderKind == SrHitKind::SliderMic;
     sp.pressed = drag;
-    ui::drawM3Slider(cr, ap, sp);
+    ui::drawM3Slider(p, ap, sp);
     if (drag) {
       drawDragTooltip(
           sp.rect, sp.value,
@@ -349,7 +346,7 @@ double drawQuickSliders(cairo_t *cr, const BarServices &svc, double x, double y,
   return cardH;
 }
 
-double drawAndroidQuickPanel(cairo_t *cr, const BarServices &svc, double x,
+double drawAndroidQuickPanel(ltk::Painter &p, const BarServices &svc, double x,
                              double y, double w, SidebarRightViewState &vs) {
   const auto &cfg = svc.cfg.config();
   const auto &ap = svc.cfg.appearance();
@@ -420,11 +417,11 @@ double drawAndroidQuickPanel(cairo_t *cr, const BarServices &svc, double x,
     }
   }
 
-  cairo_save(cr);
-  lui::roundedRectPath(cr, x, y, w, cardH, ap.rounding.normal);
-  lui::setColor(cr, ap.colors.colLayer1);
-  cairo_fill_preserve(cr);
-  cairo_clip(cr);
+  Rect panelRect{x, y, w, cardH};
+  p.save();
+  p.fillRoundedRect(panelRect, ltk::CornerRadii(ap.rounding.normal),
+                    ap.colors.colLayer1);
+  p.clipRoundedRect(panelRect, ltk::CornerRadii(ap.rounding.normal));
 
   double activeDialogFade =
       (vs.dialogOriginRect.w > 1.0 && !vs.dialogOriginType.empty())
@@ -503,24 +500,24 @@ double drawAndroidQuickPanel(cairo_t *cr, const BarServices &svc, double x,
       vs.lastTileColors[entry.type] = bg;
     }
 
-    cairo_save(cr);
+    p.save();
     if (isFloating) {
       double tcx = tile.x + tile.w * 0.5;
       double tcy = tile.y + tile.h * 0.5;
-      cairo_translate(cr, tcx, tcy);
-      cairo_scale(cr, 1.05, 1.05);
-      cairo_translate(cr, -tcx, -tcy);
+      p.translate(tcx, tcy);
+      p.scale(1.05, 1.05);
+      p.translate(-tcx, -tcy);
     }
 
     if (isFloating) {
-      lui::drawSoftShadow(cr, drawTile.x, drawTile.y, drawTile.w, drawTile.h,
-                          r, ap.colors.colShadow, 14.0, 5.0);
+      p.drawShadow(drawTile, ltk::CornerRadii(r), ap.colors.colShadow, 14.0,
+                   5.0);
     }
-    lui::drawRoundedRect(cr, drawTile.x, drawTile.y, drawTile.w, drawTile.h, r,
-                         bg.withAlpha(bg.a * alpha));
+    p.fillRoundedRect(drawTile, ltk::CornerRadii(r),
+                      bg.withAlpha(bg.a * alpha));
     if (isFloating) {
-      lui::drawRoundedRect(cr, drawTile.x, drawTile.y, drawTile.w, drawTile.h,
-                           r, Color{0, 0, 0, 0}, ap.colors.colPrimary, 1.5);
+      p.strokeRoundedRect(drawTile, ltk::CornerRadii(r), ap.colors.colPrimary,
+                          1.5);
     }
 
     if (expanded) {
@@ -540,14 +537,14 @@ double drawAndroidQuickPanel(cairo_t *cr, const BarServices &svc, double x,
                     ap.colors.colLayer3Active, iconHovClamped,
                     iconPressClamped),
             togColorT);
-        lui::drawRoundedRect(cr, iconBox.x, iconBox.y, iconBox.w, iconBox.h,
-                             iconR, ibg.withAlpha(ibg.a * alpha));
+        p.fillRoundedRect(iconBox, ltk::CornerRadii(iconR),
+                          ibg.withAlpha(ibg.a * alpha));
       }
       Color iconFg =
           Color::mix(ap.colors.colOnPrimary,
                      hasSplit ? ap.colors.colOnLayer3 : ap.colors.colOnLayer2,
                      togColorT);
-      ui::drawSymbol(cr, tm.icon, 22.0, iconFg.withAlpha(iconFg.a * alpha),
+      ui::drawSymbol(p, tm.icon, 22.0, iconFg.withAlpha(iconFg.a * alpha),
                      iconBox.x + iconBox.w * 0.5, iconBox.y + iconBox.h * 0.5,
                      togColorT);
 
@@ -566,17 +563,17 @@ double drawAndroidQuickPanel(cairo_t *cr, const BarServices &svc, double x,
 
       double tTopY = drawTile.y + (drawTile.h - cellH) * 0.5;
       if (tm.hasStatusText && !tm.statusText.empty()) {
-        ui::drawUiText(cr, tm.name, textFg,
+        ui::drawUiText(p, tm.name, textFg,
                        Rect{tx, tTopY + 11.0, textW, 18.0}, nameOpts);
         ui::UiTextOptions subOpts;
         subOpts.family = ap.fontFamily.main;
         subOpts.sizePx = ap.fontSize.smaller;
         subOpts.weight = 400;
         subOpts.alpha = alpha * 0.9;
-        ui::drawUiText(cr, tm.statusText, textFg,
+        ui::drawUiText(p, tm.statusText, textFg,
                        Rect{tx, tTopY + 28.0, textW, 17.0}, subOpts);
       } else {
-        ui::drawUiText(cr, tm.name, textFg,
+        ui::drawUiText(p, tm.name, textFg,
                        Rect{tx, drawTile.y, textW, drawTile.h}, nameOpts);
       }
 
@@ -593,7 +590,7 @@ double drawAndroidQuickPanel(cairo_t *cr, const BarServices &svc, double x,
     } else {
       Color fg =
           Color::mix(ap.colors.colOnPrimary, ap.colors.colOnLayer2, togColorT);
-      ui::drawSymbol(cr, tm.icon, 24.0, fg.withAlpha(fg.a * alpha),
+      ui::drawSymbol(p, tm.icon, 24.0, fg.withAlpha(fg.a * alpha),
                      drawTile.x + drawTile.w * 0.5,
                      drawTile.y + drawTile.h * 0.5, togColorT);
       if (!isFloating) {
@@ -601,7 +598,7 @@ double drawAndroidQuickPanel(cairo_t *cr, const BarServices &svc, double x,
                 tileAnimId);
       }
     }
-    cairo_restore(cr);
+    p.restore();
   };
 
   struct DeferredTileDraw {
@@ -661,18 +658,12 @@ double drawAndroidQuickPanel(cairo_t *cr, const BarServices &svc, double x,
 
       // If dragging this tile, leave a dashed rounded placeholder slot in its spot
       if (vs.editDragging && entry.type == vs.editDragType) {
-        cairo_save(cr);
-        double dash[2] = {5.0, 4.0};
-        cairo_set_dash(cr, dash, 2, 0.0);
-        lui::roundedRectPath(cr, targetRect.x + 1.0, targetRect.y + 1.0,
-                             targetRect.w - 2.0, targetRect.h - 2.0,
-                             ap.rounding.large);
-        lui::setColor(cr, ap.colors.colPrimary.withAlpha(0.12));
-        cairo_fill_preserve(cr);
-        lui::setColor(cr, ap.colors.colPrimary.withAlpha(0.7));
-        cairo_set_line_width(cr, 1.5);
-        cairo_stroke(cr);
-        cairo_restore(cr);
+        ui::drawDashedRoundedRect(
+            p,
+            Rect{targetRect.x + 1.0, targetRect.y + 1.0, targetRect.w - 2.0,
+                 targetRect.h - 2.0},
+            ap.rounding.large, ap.colors.colPrimary.withAlpha(0.12),
+            ap.colors.colPrimary.withAlpha(0.7), 1.5, 5.0, 4.0);
         rx += tw + gap;
         continue;
       }
@@ -710,7 +701,7 @@ double drawAndroidQuickPanel(cairo_t *cr, const BarServices &svc, double x,
   double unusedAlpha = std::clamp((editAlpha - 0.18) / 0.82, 0.0, 1.0);
   if (unusedAlpha > 0.01 && !unusedRows.empty()) {
     double divY = y + pad + usedH + 12.0;
-    ui::drawDivider(cr, x + cellH * 0.5, divY, w - cellH, false,
+    ui::drawDivider(p, x + cellH * 0.5, divY, w - cellH, false,
                     ap.colors.colOutlineVariant.withAlpha(unusedAlpha));
     ry = divY + 13.0 - (1.0 - unusedAlpha) * 10.0;
     for (const auto &row : unusedRows) {
@@ -723,7 +714,7 @@ double drawAndroidQuickPanel(cairo_t *cr, const BarServices &svc, double x,
     drawTileContent(d.entry, d.baseRect, d.drawRect, d.globalIdx, d.isUnused,
                     d.rowAlpha, d.curSlot, false);
   }
-  cairo_restore(cr);
+  p.restore();
 
   // Floating dragged tile rendered above card bounds with shadow & 1.05x lift
   if (vs.editDragging && !vs.editDragType.empty()) {
@@ -737,7 +728,7 @@ double drawAndroidQuickPanel(cairo_t *cr, const BarServices &svc, double x,
   return cardH;
 }
 
-double drawClassicQuickPanel(cairo_t *cr, const BarServices &svc, double x,
+double drawClassicQuickPanel(ltk::Painter &p, const BarServices &svc, double x,
                              double y, double w, SidebarRightViewState &vs) {
   const auto &ap = svc.cfg.appearance();
   const auto &types = svc.quickToggles.classicTypes();
@@ -747,7 +738,8 @@ double drawClassicQuickPanel(cairo_t *cr, const BarServices &svc, double x,
   double grpW = types.size() * btnSz + (types.size() - 1) * gap + pad * 2.0;
   double gx = x + (w - grpW) * 0.5;
   double grpH = btnSz + pad * 2.0;
-  lui::drawRoundedRect(cr, gx, y, grpW, grpH, grpH * 0.5, ap.colors.colLayer1);
+  p.fillRoundedRect(Rect{gx, y, grpW, grpH}, ltk::CornerRadii(grpH * 0.5),
+                    ap.colors.colLayer1);
 
   const size_t nTypes = types.size();
   std::vector<double> leftDelta(nTypes, 0.0);
@@ -804,8 +796,8 @@ double drawClassicQuickPanel(cairo_t *cr, const BarServices &svc, double x,
         (ap.rounding.small + 2.0) * togShapeT +
             (btnSz * 0.5) * (1.0 - togShapeT),
         6.0, btnSz * 0.5);
-    lui::drawRoundedRect(cr, drawR.x, drawR.y, drawR.w, drawR.h, rad, bg);
-    ui::drawSymbol(cr, tm.icon, 20.0, fg, drawR.x + drawR.w * 0.5,
+    p.fillRoundedRect(drawR, ltk::CornerRadii(rad), bg);
+    ui::drawSymbol(p, tm.icon, 20.0, fg, drawR.x + drawR.w * 0.5,
                    drawR.y + drawR.h * 0.5, togColorT);
     pushHit(vs, SrHitKind::ToggleTile, br, static_cast<int>(i), types[i], aid);
     bx += btnSz + gap;
@@ -816,8 +808,9 @@ double drawClassicQuickPanel(cairo_t *cr, const BarServices &svc, double x,
 
 } // namespace
 
-void renderSidebarRight(cairo_t *cr, const BarServices &svc, int winW, int winH,
-                        SidebarRightViewState &vs, uint64_t nowMs) {
+void renderSidebarRight(ltk::Painter &p, const BarServices &svc, int winW,
+                        int winH, SidebarRightViewState &vs, uint64_t nowMs,
+                        double scale) {
   const auto &cfg = svc.cfg.config();
   const auto &ap = svc.cfg.appearance();
   vs.hits.clear();
@@ -828,13 +821,12 @@ void renderSidebarRight(cairo_t *cr, const BarServices &svc, int winW, int winH,
   vs.dlgContentMs = 0.0;
   vs.dlgPopPaintMs = 0.0;
 
-  double effSx = 1.0, effSy = 1.0;
-  getEffectiveScale(cr, effSx, effSy);
+  double effScale = std::max(0.5, scale);
 
   bool dialogVisible =
       (vs.activeDialog != RightDialogKind::None || vs.dialogFrac > 0.01);
   if (!dialogVisible &&
-      (vs.backdropCache.surface || vs.dialogContentCache.surface)) {
+      (vs.backdropCache.image.valid() || vs.dialogContentCache.image.valid())) {
     vs.releaseRenderCaches();
   }
 
@@ -843,11 +835,11 @@ void renderSidebarRight(cairo_t *cr, const BarServices &svc, int winW, int winH,
                                 kCardInsetEdge),
             std::max(200.0, static_cast<double>(winH) - kCardInsetEdge * 2.0)};
 
-  auto drawBackdrop = [&](cairo_t *bcr) {
-    lui::drawSoftShadow(bcr, card.x, card.y, card.w, card.h, 19.0,
-                        ap.colors.colShadow, 10.0, 2.0);
-    lui::drawRoundedRect(bcr, card.x, card.y, card.w, card.h, 19.0,
-                         ap.colors.colLayer0, ap.colors.colLayer0Border, 1.0);
+  auto drawBackdrop = [&](ltk::Painter &bp) {
+    bp.drawShadow(card, ltk::CornerRadii(19.0), ap.colors.colShadow, 10.0, 2.0);
+    bp.fillRoundedRect(card, ltk::CornerRadii(19.0), ap.colors.colLayer0);
+    bp.strokeRoundedRect(card, ltk::CornerRadii(19.0),
+                         ap.colors.colLayer0Border, 1.0);
     pushHit(vs, SrHitKind::Card, card);
 
     double ix = card.x + kSidebarPad;
@@ -856,18 +848,18 @@ void renderSidebarRight(cairo_t *cr, const BarServices &svc, int winW, int winH,
 
     // 1. SystemButtonRow (40px tall)
     double sysH = 40.0;
-    drawSystemButtonRow(bcr, svc, Rect{ix, iy, iw, sysH}, vs);
+    drawSystemButtonRow(bp, svc, Rect{ix, iy, iw, sysH}, vs);
     iy += sysH + kSidebarPad;
 
     // 2. QuickSliders (optional)
-    double slidersH = drawQuickSliders(bcr, svc, ix, iy, iw, vs);
+    double slidersH = drawQuickSliders(bp, svc, ix, iy, iw, vs);
     if (slidersH > 0.0)
       iy += slidersH + kSidebarPad;
 
     // 3. QuickPanel (Android or Classic)
     double panelH = (cfg.quickTogglesStyle == "classic")
-                        ? drawClassicQuickPanel(bcr, svc, ix, iy, iw, vs)
-                        : drawAndroidQuickPanel(bcr, svc, ix, iy, iw, vs);
+                        ? drawClassicQuickPanel(bp, svc, ix, iy, iw, vs)
+                        : drawAndroidQuickPanel(bp, svc, ix, iy, iw, vs);
     iy += panelH + kSidebarPad;
 
     // 4. Widgets container (CenterWidgetGroup + BottomWidgetGroup)
@@ -885,48 +877,60 @@ void renderSidebarRight(cairo_t *cr, const BarServices &svc, int winW, int winH,
     Rect bottomR{ix, card.y + card.h - kSidebarPad - bottomH, iw, bottomH};
 
     double centerH = std::max(0.0, bottomR.y - kSidebarPad - iy);
-    double centerOp = vs.bottomExpanded && !vs.bottomCollapsed
-                          ? std::clamp(vs.centerOpacity, 0.0, 1.0)
-                          : std::clamp(vs.centerOpacity, 0.0, 1.0);
+    double centerOp = std::clamp(vs.centerOpacity, 0.0, 1.0);
     if (vs.bottomHeightPx < 0.0)
       centerOp = (vs.bottomExpanded && !vs.bottomCollapsed) ? 0.0 : 1.0;
 
     if (centerOp > 0.01 && centerH > 55.0) {
-      drawCenterNotifications(bcr, svc, Rect{ix, iy, iw, centerH}, vs, centerOp,
+      drawCenterNotifications(bp, svc, Rect{ix, iy, iw, centerH}, vs, centerOp,
                               nowMs);
     }
-    drawBottomWidgetGroup(bcr, svc, bottomR, vs);
+    drawBottomWidgetGroup(bp, svc, bottomR, vs, effScale);
   };
 
-  if (dialogVisible && vs.useLiveAnims &&
-      ensureCachedSurface(vs.backdropCache, static_cast<double>(winW),
-                          static_cast<double>(winH), effSx, effSy)) {
-    uint64_t bkey =
-        computeBackdropKey(svc, winW, winH, effSx, effSy, vs);
-    if (!vs.backdropCache.valid || vs.backdropCacheKey != bkey) {
-      cairo_t *bcr = cairo_create(vs.backdropCache.surface);
-      cairo_set_operator(bcr, CAIRO_OPERATOR_CLEAR);
-      cairo_paint(bcr);
-      cairo_set_operator(bcr, CAIRO_OPERATOR_OVER);
-      drawBackdrop(bcr);
-      cairo_destroy(bcr);
-      cairo_surface_flush(vs.backdropCache.surface);
-      vs.backdropHits = vs.hits;
-      vs.backdropCacheKey = bkey;
-      vs.backdropCache.valid = true;
+  if (dialogVisible && vs.useLiveAnims && winW > 0 && winH > 0) {
+    uint64_t bkey = computeBackdropKey(svc, winW, winH, effScale, vs);
+    int reqW = std::max(1, static_cast<int>(std::ceil(winW * effScale)));
+    int reqH = std::max(1, static_cast<int>(std::ceil(winH * effScale)));
+    bool cacheOk = vs.backdropCache.valid && vs.backdropCache.image.valid() &&
+                   vs.backdropCacheKey == bkey &&
+                   vs.backdropCache.pixW == reqW &&
+                   vs.backdropCache.pixH == reqH &&
+                   std::abs(vs.backdropCache.scale - effScale) < 1e-4;
+    if (!cacheOk) {
+      ltk::Painter bp = ltk::Painter::createOffscreen(winW, winH, effScale);
+      if (bp.valid()) {
+        bp.clear();
+        drawBackdrop(bp);
+        vs.backdropCache.image = bp.snapshotImage();
+        vs.backdropCache.pixW = reqW;
+        vs.backdropCache.pixH = reqH;
+        vs.backdropCache.scale = effScale;
+        vs.backdropCache.logicalW = winW;
+        vs.backdropCache.logicalH = winH;
+        vs.backdropHits = vs.hits;
+        vs.backdropCacheKey = bkey;
+        vs.backdropCache.valid = vs.backdropCache.image.valid();
+      } else {
+        drawBackdrop(p);
+      }
     } else {
       vs.hits = vs.backdropHits;
     }
-    cairo_set_source_surface(cr, vs.backdropCache.surface, 0.0, 0.0);
-    cairo_paint(cr);
+    if (vs.backdropCache.image.valid()) {
+      p.drawImage(vs.backdropCache.image,
+                  Rect{0.0, 0.0, static_cast<double>(winW),
+                       static_cast<double>(winH)},
+                  ltk::ImageFit::Fill, ltk::CornerRadii(0.0));
+    }
   } else {
-    drawBackdrop(cr);
+    drawBackdrop(p);
   }
 
   // 5. Modal dialog overlay
   vs.dlgBackdropMs = steadyNowMsF() - tBackdrop0;
   if (dialogVisible) {
-    drawActiveDialog(cr, svc, card, vs, nowMs, effSx, effSy);
+    drawActiveDialog(p, svc, card, vs, nowMs, effScale);
   }
 }
 

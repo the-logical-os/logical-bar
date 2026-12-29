@@ -81,21 +81,27 @@ RawPixmap readBestIconPixmapRaw(sd_bus *bus, const char *dest, const char *path,
   return out;
 }
 
-cairo_surface_t *rawPixmapToCairo(const RawPixmap &raw) {
+uint64_t hashRawPixmap(const RawPixmap &raw) {
+  uint64_t h = 14695981039346656037ull;
+  auto mix = [&](uint64_t v) {
+    h ^= v;
+    h *= 1099511628211ull;
+  };
+  mix(static_cast<uint64_t>(raw.w));
+  mix(static_cast<uint64_t>(raw.h));
+  for (uint32_t px : raw.argb)
+    mix(static_cast<uint64_t>(px));
+  return h;
+}
+
+ltk::Image rawPixmapToImage(const RawPixmap &raw) {
   if (raw.w <= 0 || raw.h <= 0 ||
       raw.argb.size() != static_cast<size_t>(raw.w) * raw.h) {
-    return nullptr;
+    return {};
   }
-  cairo_surface_t *surf =
-      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, raw.w, raw.h);
-  unsigned char *dst = cairo_image_surface_get_data(surf);
-  int dstStride = cairo_image_surface_get_stride(surf);
-  for (int y = 0; y < raw.h; ++y) {
-    std::memcpy(dst + y * dstStride, raw.argb.data() + y * raw.w,
-                static_cast<size_t>(raw.w) * 4);
-  }
-  cairo_surface_mark_dirty(surf);
-  return surf;
+  return ltk::Image::fromArgb32Premul(
+      reinterpret_cast<const uint8_t *>(raw.argb.data()), raw.w, raw.h,
+      raw.w * 4);
 }
 
 std::string getStrProp(sd_bus *bus, const char *busName, const char *objPath,
@@ -671,10 +677,8 @@ void SysTrayService::teardownBus() {
 
 void SysTrayService::clearPixmaps() {
   for (auto &it : items_) {
-    if (it.pixmap) {
-      cairo_surface_destroy(it.pixmap);
-      it.pixmap = nullptr;
-    }
+    it.pixmap = {};
+    it.pixmapHash = 0;
   }
 }
 
@@ -1118,38 +1122,37 @@ void SysTrayService::refresh(bool force) {
           std::vector<TrayItemInfo> nextItems;
           nextItems.reserve(fetched->size());
           for (auto &ri : *fetched) {
-            cairo_surface_t *newSurf = rawPixmapToCairo(ri.pixmap);
+            ltk::Image newImg;
             uint64_t gen = 0;
+            uint64_t hash = 0;
             bool reused = false;
-            if (newSurf) {
-              int nw = cairo_image_surface_get_width(newSurf);
-              int nh = cairo_image_surface_get_height(newSurf);
-              int ns = cairo_image_surface_get_stride(newSurf);
-              const unsigned char *nd = cairo_image_surface_get_data(newSurf);
+            if (ri.pixmap.w > 0 && ri.pixmap.h > 0 &&
+                ri.pixmap.argb.size() ==
+                    static_cast<size_t>(ri.pixmap.w) * ri.pixmap.h) {
+              hash = hashRawPixmap(ri.pixmap);
               for (auto &old : items_) {
-                if (old.pixmap && old.service == ri.info.service &&
+                if (old.pixmap.valid() && old.service == ri.info.service &&
                     old.objectPath == ri.info.objectPath &&
                     old.id == ri.info.id) {
-                  if (cairo_image_surface_get_width(old.pixmap) == nw &&
-                      cairo_image_surface_get_height(old.pixmap) == nh &&
-                      cairo_image_surface_get_stride(old.pixmap) == ns &&
-                      std::memcmp(cairo_image_surface_get_data(old.pixmap), nd,
-                                  static_cast<size_t>(nh) *
-                                      static_cast<size_t>(ns)) == 0) {
-                    cairo_surface_destroy(newSurf);
-                    newSurf = old.pixmap;
+                  if (old.pixmapHash == hash &&
+                      old.pixmap.width() == ri.pixmap.w &&
+                      old.pixmap.height() == ri.pixmap.h) {
+                    newImg = std::move(old.pixmap);
                     gen = old.pixmapGen;
-                    old.pixmap = nullptr;
                     reused = true;
                   }
                   break;
                 }
               }
-              if (!reused)
-                gen = nextPixmapGen_++;
+              if (!reused) {
+                newImg = rawPixmapToImage(ri.pixmap);
+                if (newImg.valid())
+                  gen = nextPixmapGen_++;
+              }
             }
-            ri.info.pixmap = newSurf;
+            ri.info.pixmap = std::move(newImg);
             ri.info.pixmapGen = gen;
+            ri.info.pixmapHash = hash;
             nextItems.push_back(std::move(ri.info));
           }
           bool changed = (nextItems.size() != items_.size());
@@ -1382,7 +1385,7 @@ void SysTrayService::setSnapshotItems(std::vector<TrayItemInfo> items) {
   for (auto &it : items_) {
     if (it.service.empty())
       it.service = it.id;
-    if (it.pixmap && it.pixmapGen == 0)
+    if (it.pixmap.valid() && it.pixmapGen == 0)
       it.pixmapGen = nextPixmapGen_++;
     lastServices_.push_back(it.service);
   }

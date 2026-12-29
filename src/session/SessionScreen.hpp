@@ -3,9 +3,9 @@
 #include "bar/BarState.hpp"
 #include "core/Types.hpp"
 #include "ui/BarPrimitives.hpp"
-#include "wayland/WaylandApp.hpp"
 
-#include <cairo/cairo.h>
+#include <logical-toolkit/SurfaceHost.hpp>
+
 #include <cstdint>
 
 namespace lbar::session {
@@ -37,22 +37,23 @@ struct SessionLayout {
 
 const SessionActionSpec *sessionActions();
 
-SessionLayout renderSessionScreen(cairo_t *cr, const BarServices &svc,
+SessionLayout renderSessionScreen(ltk::Painter &p, const BarServices &svc,
                                   int winW, int winH,
                                   const SessionViewState &vs);
 
 class SessionScreen {
 public:
-  SessionScreen(WaylandApp &wl, BarServices &svc);
+  SessionScreen(ltk::wayland::AppLoop &wl, BarServices &svc);
   ~SessionScreen();
 
-  void setOutput(OutputInfo *out) {
+  void setOutput(ltk::wayland::OutputInfo *out) {
     if (output_ == out)
       return;
     output_ = out;
     if (open_ && surface_.isCreated())
       close();
   }
+  void setTheme(const ltk::Theme &theme) { host_.setTheme(theme); }
   void open();
   void close();
   void toggle();
@@ -63,18 +64,20 @@ public:
   void requestRedraw();
 
 private:
-  void render(cairo_t *cr, int w, int h);
   void setFocused(int nextIdx);
   void closeAllWindows();
   void triggerAction(int idx);
   int hitAction(double x, double y) const;
-  OutputInfo *resolveFocusedOutput() const;
+  ltk::wayland::OutputInfo *resolveFocusedOutput() const;
   double measureSubtitleTargetW(int idx) const;
 
-  WaylandApp &wl_;
+  ltk::wayland::AppLoop &wl_;
   BarServices &svc_;
-  OutputInfo *output_ = nullptr;
-  LayerSurface surface_;
+  ltk::wayland::OutputInfo *output_ = nullptr;
+  ltk::wayland::LayerSurface surface_;
+  ltk::SurfaceHost host_;
+  ltk::wayland::CursorKind desiredCursor_ = ltk::wayland::CursorKind::Default;
+  bool pointerInside_ = false;
 
   bool open_ = false;
   uint64_t openGen_ = 0;
@@ -85,12 +88,7 @@ private:
   bool downloadRunning_ = false;
   bool packageManagerRunning_ = false;
 
-  SpringValue radiusAnims_[kActionCount]{
-      SpringValue{60.0}, SpringValue{30.0}, SpringValue{30.0},
-      SpringValue{30.0}, SpringValue{30.0}, SpringValue{30.0},
-      SpringValue{30.0}, SpringValue{30.0}};
-  ui::HoverAnimSet hoverAnims_;
-  SpringValue pillWAnim_{0.0};
+  SessionViewState vs_{};
   SessionLayout lastLayout_{};
 };
 

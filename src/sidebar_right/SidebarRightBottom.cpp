@@ -7,8 +7,8 @@
 
 namespace lbar::sr::detail {
 
-void drawCalendarTab(cairo_t *cr, const BarServices &svc, const Rect &area,
-                     SidebarRightViewState &vs) {
+void drawCalendarTab(ltk::Painter &p, const BarServices &svc, const Rect &area,
+                     SidebarRightViewState &vs, double effScale) {
   const auto &ap = svc.cfg.appearance();
   std::tm today = svc.state.currentLocalTime();
   int curYear = today.tm_year + 1900;
@@ -33,7 +33,7 @@ void drawCalendarTab(cairo_t *cr, const BarServices &svc, const Rect &area,
   // Header row
   std::string hdr = (vs.calendarMonthShift != 0 ? "• " : "") +
                     formatMonthYear(vYear, vMonth);
-  double hw = ui::measureUiText(cr, hdr, ap.fontFamily.main,
+  double hw = ui::measureUiText(&p, hdr, ap.fontFamily.main,
                                 ap.fontSize.normal, 500)
                   .x +
               20.0;
@@ -42,13 +42,13 @@ void drawCalendarTab(cairo_t *cr, const BarServices &svc, const Rect &area,
                       ap.colors.colLayer2Active,
                       vs.hoverAnims.hover(kAnimCalReset),
                       vs.hoverAnims.press(kAnimCalReset));
-  lui::drawRoundedRect(cr, hdrBtn.x, hdrBtn.y, hdrBtn.w, hdrBtn.h, 17.0, hBg);
+  p.fillRoundedRect(hdrBtn, ltk::CornerRadii(17.0), hBg);
   ui::UiTextOptions hopts;
   hopts.family = ap.fontFamily.main;
   hopts.sizePx = ap.fontSize.normal;
   hopts.weight = 500;
   hopts.align = ui::Align::Center;
-  ui::drawUiText(cr, hdr, ap.colors.colOnLayer1, hdrBtn, hopts);
+  ui::drawUiText(p, hdr, ap.colors.colOnLayer1, hdrBtn, hopts);
   pushHit(vs, SrHitKind::CalReset, hdrBtn, -1, "", kAnimCalReset);
 
   Rect nextBtn{gx + gridW - 34.0, gy, 34.0, 34.0};
@@ -61,16 +61,16 @@ void drawCalendarTab(cairo_t *cr, const BarServices &svc, const Rect &area,
                       ap.colors.colLayer2Active,
                       vs.hoverAnims.hover(kAnimCalNext),
                       vs.hoverAnims.press(kAnimCalNext));
-  lui::drawRoundedRect(cr, prevBtn.x, prevBtn.y, 34.0, 34.0, 17.0, pBg);
-  ui::drawSymbol(cr, "chevron_left", 20.0, ap.colors.colOnLayer1,
+  p.fillRoundedRect(prevBtn, ltk::CornerRadii(17.0), pBg);
+  ui::drawSymbol(p, "chevron_left", 20.0, ap.colors.colOnLayer1,
                  prevBtn.x + 17.0, prevBtn.y + 17.0, 0.0);
   pushHit(vs, SrHitKind::CalPrev, prevBtn, -1, "", kAnimCalPrev);
-  lui::drawRoundedRect(cr, nextBtn.x, nextBtn.y, 34.0, 34.0, 17.0, nBg);
-  ui::drawSymbol(cr, "chevron_right", 20.0, ap.colors.colOnLayer1,
+  p.fillRoundedRect(nextBtn, ltk::CornerRadii(17.0), nBg);
+  ui::drawSymbol(p, "chevron_right", 20.0, ap.colors.colOnLayer1,
                  nextBtn.x + 17.0, nextBtn.y + 17.0, 0.0);
   pushHit(vs, SrHitKind::CalNext, nextBtn, -1, "", kAnimCalNext);
 
-  // 6x7 day matrix + weekday labels cached into an offscreen cairo_surface_t
+  // 6x7 day matrix + weekday labels cached into an offscreen ltk::Image
   static const char *kWeekDays[] = {"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"};
   double wy = gy + 38.0;
   double rowY = wy + 34.0;
@@ -79,23 +79,17 @@ void drawCalendarTab(cairo_t *cr, const BarServices &svc, const Rect &area,
   double drawCellH = std::min(cell, rowStep - 3.0);
   double cacheH = 34.0 + 5.0 * rowStep + drawCellH + 2.0;
 
-  double sx = 1.0, sy = 1.0;
-  cairo_matrix_t ctm{};
-  cairo_get_matrix(cr, &ctm);
-  sx = std::max(1.0, std::hypot(ctm.xx, ctm.yx));
-  sy = std::max(1.0, std::hypot(ctm.xy, ctm.yy));
-
+  double sx = std::max(1.0, effScale);
   struct CalendarGridCache {
-    cairo_surface_t *surface = nullptr;
+    ltk::Image image;
     int vYear = -1;
     int vMonth = -1;
     int curYear = -1;
     int curMonth = -1;
     int curDay = -1;
-    int surfW = 0;
-    int surfH = 0;
-    double scaleX = 0.0;
-    double scaleY = 0.0;
+    int logW = 0;
+    int logH = 0;
+    double scale = 0.0;
     double rowStep = 0.0;
     double drawCellH = 0.0;
     double fontSize = 0.0;
@@ -105,10 +99,6 @@ void drawCalendarTab(cairo_t *cr, const BarServices &svc, const Rect &area,
     uint32_t colPrimary = 0;
     uint32_t colOnPrimary = 0;
     uint32_t colOutlineVariant = 0;
-    ~CalendarGridCache() {
-      if (surface)
-        cairo_surface_destroy(surface);
-    }
   };
   static CalendarGridCache sCalCache;
 
@@ -120,19 +110,18 @@ void drawCalendarTab(cairo_t *cr, const BarServices &svc, const Rect &area,
     return (a << 24) | (r << 16) | (g << 8) | b;
   };
 
-  int reqW = static_cast<int>(std::ceil(gridW * sx));
-  int reqH = static_cast<int>(std::ceil(cacheH * sy));
+  int logW = static_cast<int>(std::ceil(gridW));
+  int logH = static_cast<int>(std::ceil(cacheH));
   uint32_t cOnLayer1 = packColor(ap.colors.colOnLayer1);
   uint32_t cPrimary = packColor(ap.colors.colPrimary);
   uint32_t cOnPrimary = packColor(ap.m3.m3onPrimary);
   uint32_t cOutline = packColor(ap.colors.colOutlineVariant);
 
-  bool valid = sCalCache.surface && sCalCache.vYear == vYear &&
+  bool valid = sCalCache.image.valid() && sCalCache.vYear == vYear &&
                sCalCache.vMonth == vMonth && sCalCache.curYear == curYear &&
                sCalCache.curMonth == curMonth && sCalCache.curDay == curDay &&
-               sCalCache.surfW == reqW && sCalCache.surfH == reqH &&
-               std::abs(sCalCache.scaleX - sx) < 0.001 &&
-               std::abs(sCalCache.scaleY - sy) < 0.001 &&
+               sCalCache.logW == logW && sCalCache.logH == logH &&
+               std::abs(sCalCache.scale - sx) < 0.001 &&
                std::abs(sCalCache.rowStep - rowStep) < 0.01 &&
                std::abs(sCalCache.drawCellH - drawCellH) < 0.01 &&
                std::abs(sCalCache.fontSize - ap.fontSize.small) < 0.01 &&
@@ -144,101 +133,94 @@ void drawCalendarTab(cairo_t *cr, const BarServices &svc, const Rect &area,
                sCalCache.colOutlineVariant == cOutline;
 
   if (!valid) {
-    if (!sCalCache.surface || sCalCache.surfW != reqW ||
-        sCalCache.surfH != reqH) {
-      if (sCalCache.surface)
-        cairo_surface_destroy(sCalCache.surface);
-      sCalCache.surface =
-          cairo_image_surface_create(CAIRO_FORMAT_ARGB32, reqW, reqH);
-      sCalCache.surfW = reqW;
-      sCalCache.surfH = reqH;
-    }
-    cairo_surface_set_device_scale(sCalCache.surface, sx, sy);
-    cairo_t *ccr = cairo_create(sCalCache.surface);
-    cairo_set_operator(ccr, CAIRO_OPERATOR_CLEAR);
-    cairo_paint(ccr);
-    cairo_set_operator(ccr, CAIRO_OPERATOR_OVER);
+    ltk::Painter cp = ltk::Painter::createOffscreen(logW, logH, sx);
+    if (cp.valid()) {
+      cp.clear();
 
-    // Weekday labels
-    ui::UiTextOptions wdopts;
-    wdopts.family = ap.fontFamily.main;
-    wdopts.sizePx = ap.fontSize.small;
-    wdopts.weight = 600;
-    wdopts.align = ui::Align::Center;
-    wdopts.elideRight = false;
-    for (int i = 0; i < 7; ++i) {
-      ui::drawUiText(ccr, kWeekDays[i], ap.colors.colOnLayer1,
-                     Rect{i * (cell + gap), 0.0, cell, 30.0}, wdopts);
-    }
-
-    // 6x7 day matrix (38x38, 5px horizontal & 5px vertical spacing clamped to
-    // fit)
-    int firstWday = weekdayMondayZero(vYear, vMonth, 1);
-    int dim = daysInMonth(vYear, vMonth);
-    int prevM = (vMonth == 0) ? 11 : (vMonth - 1);
-    int prevY = (vMonth == 0) ? (vYear - 1) : vYear;
-    int prevDim = daysInMonth(prevY, prevM);
-
-    for (int row = 0; row < 6; ++row) {
-      for (int col = 0; col < 7; ++col) {
-        int idx = row * 7 + col;
-        int dayNum = 0;
-        int status = 0; // -1 other month, 0 normal, 1 today
-        if (idx < firstWday) {
-          dayNum = prevDim - firstWday + idx + 1;
-          status = -1;
-        } else if (idx < firstWday + dim) {
-          dayNum = idx - firstWday + 1;
-          status = (vYear == curYear && vMonth == curMonth && dayNum == curDay)
-                       ? 1
-                       : 0;
-        } else {
-          dayNum = idx - firstWday - dim + 1;
-          status = -1;
-        }
-        Rect dr{col * (cell + gap), 34.0 + row * rowStep, cell, drawCellH};
-        if (status == 1) {
-          lui::drawRoundedRect(ccr, dr.x, dr.y, dr.w, dr.h, ap.rounding.small,
-                               ap.colors.colPrimary);
-        }
-        Color fg = (status == 1) ? ap.m3.m3onPrimary
-                                 : (status == 0) ? ap.colors.colOnLayer1
-                                                 : ap.colors.colOutlineVariant;
-        ui::UiTextOptions dopts;
-        dopts.family = ap.fontFamily.main;
-        dopts.sizePx = ap.fontSize.small;
-        dopts.weight = (status == 1) ? 600 : 450;
-        dopts.align = ui::Align::Center;
-        dopts.elideRight = false;
-        ui::drawUiText(ccr, std::to_string(dayNum), fg, dr, dopts);
+      // Weekday labels
+      ui::UiTextOptions wdopts;
+      wdopts.family = ap.fontFamily.main;
+      wdopts.sizePx = ap.fontSize.small;
+      wdopts.weight = 600;
+      wdopts.align = ui::Align::Center;
+      wdopts.elideRight = false;
+      for (int i = 0; i < 7; ++i) {
+        ui::drawUiText(cp, kWeekDays[i], ap.colors.colOnLayer1,
+                       Rect{i * (cell + gap), 0.0, cell, 30.0}, wdopts);
       }
-    }
-    cairo_destroy(ccr);
-    cairo_surface_flush(sCalCache.surface);
 
-    sCalCache.vYear = vYear;
-    sCalCache.vMonth = vMonth;
-    sCalCache.curYear = curYear;
-    sCalCache.curMonth = curMonth;
-    sCalCache.curDay = curDay;
-    sCalCache.scaleX = sx;
-    sCalCache.scaleY = sy;
-    sCalCache.rowStep = rowStep;
-    sCalCache.drawCellH = drawCellH;
-    sCalCache.fontSize = ap.fontSize.small;
-    sCalCache.rounding = ap.rounding.small;
-    sCalCache.fontFamily = ap.fontFamily.main;
-    sCalCache.colOnLayer1 = cOnLayer1;
-    sCalCache.colPrimary = cPrimary;
-    sCalCache.colOnPrimary = cOnPrimary;
-    sCalCache.colOutlineVariant = cOutline;
+      // 6x7 day matrix (38x38, 5px horizontal & 5px vertical spacing clamped to fit)
+      int firstWday = weekdayMondayZero(vYear, vMonth, 1);
+      int dim = daysInMonth(vYear, vMonth);
+      int prevM = (vMonth == 0) ? 11 : (vMonth - 1);
+      int prevY = (vMonth == 0) ? (vYear - 1) : vYear;
+      int prevDim = daysInMonth(prevY, prevM);
+
+      for (int row = 0; row < 6; ++row) {
+        for (int col = 0; col < 7; ++col) {
+          int idx = row * 7 + col;
+          int dayNum = 0;
+          int status = 0; // -1 other month, 0 normal, 1 today
+          if (idx < firstWday) {
+            dayNum = prevDim - firstWday + idx + 1;
+            status = -1;
+          } else if (idx < firstWday + dim) {
+            dayNum = idx - firstWday + 1;
+            status = (vYear == curYear && vMonth == curMonth && dayNum == curDay)
+                         ? 1
+                         : 0;
+          } else {
+            dayNum = idx - firstWday - dim + 1;
+            status = -1;
+          }
+          Rect dr{col * (cell + gap), 34.0 + row * rowStep, cell, drawCellH};
+          if (status == 1) {
+            cp.fillRoundedRect(dr, ltk::CornerRadii(ap.rounding.small),
+                               ap.colors.colPrimary);
+          }
+          Color fg = (status == 1) ? ap.m3.m3onPrimary
+                                   : (status == 0) ? ap.colors.colOnLayer1
+                                                   : ap.colors.colOutlineVariant;
+          ui::UiTextOptions dopts;
+          dopts.family = ap.fontFamily.main;
+          dopts.sizePx = ap.fontSize.small;
+          dopts.weight = (status == 1) ? 600 : 450;
+          dopts.align = ui::Align::Center;
+          dopts.elideRight = false;
+          ui::drawUiText(cp, std::to_string(dayNum), fg, dr, dopts);
+        }
+      }
+
+      sCalCache.image = cp.snapshotImage();
+      sCalCache.vYear = vYear;
+      sCalCache.vMonth = vMonth;
+      sCalCache.curYear = curYear;
+      sCalCache.curMonth = curMonth;
+      sCalCache.curDay = curDay;
+      sCalCache.logW = logW;
+      sCalCache.logH = logH;
+      sCalCache.scale = sx;
+      sCalCache.rowStep = rowStep;
+      sCalCache.drawCellH = drawCellH;
+      sCalCache.fontSize = ap.fontSize.small;
+      sCalCache.rounding = ap.rounding.small;
+      sCalCache.fontFamily = ap.fontFamily.main;
+      sCalCache.colOnLayer1 = cOnLayer1;
+      sCalCache.colPrimary = cPrimary;
+      sCalCache.colOnPrimary = cOnPrimary;
+      sCalCache.colOutlineVariant = cOutline;
+    }
   }
 
-  cairo_set_source_surface(cr, sCalCache.surface, gx, wy);
-  cairo_paint(cr);
+  if (sCalCache.image.valid()) {
+    p.drawImage(sCalCache.image,
+                Rect{gx, wy, static_cast<double>(logW),
+                     static_cast<double>(logH)},
+                ltk::ImageFit::Fill, ltk::CornerRadii(0.0));
+  }
 }
 
-void drawTodoTab(cairo_t *cr, const BarServices &svc, const Rect &area,
+void drawTodoTab(ltk::Painter &p, const BarServices &svc, const Rect &area,
                  SidebarRightViewState &vs) {
   const auto &ap = svc.cfg.appearance();
   Rect tabBarR{area.x, area.y + 8.0, area.w - 10.0, 42.0};
@@ -250,7 +232,7 @@ void drawTodoTab(cairo_t *cr, const BarServices &svc, const Rect &area,
                                         : static_cast<double>(vs.todoTab);
   double idx2 = (vs.todoTabIdx2 >= 0.0) ? vs.todoTabIdx2
                                         : static_cast<double>(vs.todoTab);
-  ui::drawSecondaryTabBar(cr, ap, tabBarR, tabs, idx1, idx2, vs.todoTab,
+  ui::drawSecondaryTabBar(p, ap, tabBarR, tabs, idx1, idx2, vs.todoTab,
                           hovers);
   double tw = tabBarR.w * 0.5;
   pushHit(vs, SrHitKind::TodoTab, Rect{tabBarR.x, tabBarR.y, tw, tabBarR.h}, 0,
@@ -290,35 +272,34 @@ void drawTodoTab(cairo_t *cr, const BarServices &svc, const Rect &area,
   if (tasks.empty()) {
     double cx = listR.x + listR.w * 0.5;
     double cy = listR.y + listR.h * 0.5 - 12.0;
-    ui::drawSymbol(cr, wantDone ? "checklist" : "check_circle", 52.0,
+    ui::drawSymbol(p, wantDone ? "checklist" : "check_circle", 52.0,
                    ap.m3.m3outline, cx, cy - 18.0, 0.0);
     ui::UiTextOptions popts;
     popts.family = ap.fontFamily.main;
     popts.sizePx = ap.fontSize.normal;
     popts.weight = 450;
     popts.align = ui::Align::Center;
-    ui::drawUiText(cr,
+    ui::drawUiText(p,
                    wantDone ? "Finished tasks will go here" : "Nothing here!",
                    ap.m3.m3outline, Rect{listR.x, cy + 20.0, listR.w, 22.0},
                    popts);
   } else {
-    cairo_save(cr);
-    cairo_rectangle(cr, listR.x, listR.y, listR.w, listR.h);
-    cairo_clip(cr);
+    p.save();
+    p.clipRect(listR);
     double ty = listR.y - vs.todoScrollY;
     for (size_t idx = 0; idx < tasks.size(); ++idx) {
       const auto &t = tasks[idx];
       Rect crRect{listR.x, ty, listR.w, t.h};
       if (crRect.y + crRect.h >= listR.y && crRect.y <= listR.y + listR.h) {
-        lui::drawRoundedRect(cr, crRect.x, crRect.y, crRect.w, crRect.h,
-                             ap.rounding.small, ap.colors.colLayer2);
+        p.fillRoundedRect(crRect, ltk::CornerRadii(ap.rounding.small),
+                          ap.colors.colLayer2);
         ui::UiTextOptions topts;
         topts.family = ap.fontFamily.main;
         topts.sizePx = ap.fontSize.small;
         topts.weight = 450;
         topts.wrap = true;
         topts.maxLines = 8;
-        ui::drawUiText(cr, t.item->content, ap.colors.colOnLayer1,
+        ui::drawUiText(p, t.item->content, ap.colors.colOnLayer1,
                        Rect{crRect.x + 10.0, crRect.y + 8.0, listR.w - 20.0,
                             t.textH + 4.0},
                        topts);
@@ -331,28 +312,28 @@ void drawTodoTab(cairo_t *cr, const BarServices &svc, const Rect &area,
         double dh = vs.hoverAnims.hover(doneAid);
         double xh = vs.hoverAnims.hover(delAid);
         if (dh > 0.01) {
-          lui::drawRoundedRect(
-              cr, doneR.x, doneR.y, 26.0, 26.0, 13.0,
+          p.fillRoundedRect(
+              doneR, ltk::CornerRadii(13.0),
               ap.colors.colLayer3Hover.withAlpha(ap.colors.colLayer3Hover.a *
                                                  dh));
         }
         if (xh > 0.01) {
-          lui::drawRoundedRect(
-              cr, delR.x, delR.y, 26.0, 26.0, 13.0,
+          p.fillRoundedRect(
+              delR, ltk::CornerRadii(13.0),
               ap.colors.colLayer3Hover.withAlpha(ap.colors.colLayer3Hover.a *
                                                  xh));
         }
-        ui::drawSymbol(cr, t.item->done ? "remove_done" : "check", 19.0,
+        ui::drawSymbol(p, t.item->done ? "remove_done" : "check", 19.0,
                        ap.colors.colOnLayer1, doneR.x + 13.0, doneR.y + 13.0,
                        0.0);
-        ui::drawSymbol(cr, "delete_forever", 19.0, ap.colors.colOnLayer1,
+        ui::drawSymbol(p, "delete_forever", 19.0, ap.colors.colOnLayer1,
                        delR.x + 13.0, delR.y + 13.0, 0.0);
         pushHit(vs, SrHitKind::TodoToggleDone, doneR, t.origIdx, "", doneAid);
         pushHit(vs, SrHitKind::TodoDelete, delR, t.origIdx, "", delAid);
       }
       ty += t.h + 5.0;
     }
-    cairo_restore(cr);
+    p.restore();
   }
 
   // FAB (48x48 bottom right)
@@ -360,14 +341,13 @@ void drawTodoTab(cairo_t *cr, const BarServices &svc, const Rect &area,
   double fabP = vs.hoverAnims.press(kAnimTodoFab);
   Rect fabR{area.x + area.w - 14.0 - 48.0, area.y + area.h - 14.0 - 48.0, 48.0,
             48.0};
-  lui::drawSoftShadow(cr, fabR.x, fabR.y, fabR.w, fabR.h, 16.0,
-                      ap.colors.colShadow, 8.0 + fabH * 2.0, 2.0);
+  p.drawShadow(fabR, ltk::CornerRadii(16.0), ap.colors.colShadow,
+               8.0 + fabH * 2.0, 2.0);
   Color fabBg =
       stateBg(ap.colors.colPrimaryContainer, ap.colors.colPrimaryContainerHover,
               ap.colors.colPrimaryContainerActive, fabH, fabP);
-  lui::drawRoundedRect(cr, fabR.x, fabR.y, fabR.w, fabR.h, 16.0 - fabP * 4.0,
-                       fabBg);
-  ui::drawSymbol(cr, "add", 24.0, ap.colors.colOnPrimaryContainer,
+  p.fillRoundedRect(fabR, ltk::CornerRadii(16.0 - fabP * 4.0), fabBg);
+  ui::drawSymbol(p, "add", 24.0, ap.colors.colOnPrimaryContainer,
                  fabR.x + 24.0, fabR.y + 24.0, 0.0);
   pushHit(vs, SrHitKind::TodoFab, fabR, -1, "", kAnimTodoFab);
 
@@ -378,38 +358,37 @@ void drawTodoTab(cairo_t *cr, const BarServices &svc, const Rect &area,
   double mfAlpha = std::clamp(mfRaw, 0.0, 1.0);
   double mfSpatial = std::clamp(mfRaw, 0.0, 1.08);
   if (mfAlpha > 0.01) {
-    lui::drawRoundedRect(
-        cr, area.x, area.y, area.w, area.h, ap.rounding.small,
+    p.fillRoundedRect(
+        area, ltk::CornerRadii(ap.rounding.small),
         ap.colors.colScrim.withAlpha(ap.colors.colScrim.a * mfAlpha));
     double mw = area.w - 32.0;
     double mh = 158.0;
     double sc = 0.94 + 0.06 * mfSpatial;
     Rect dlg{area.x + 16.0, area.y + (area.h - mh) * 0.5, mw, mh};
-    cairo_save(cr);
-    cairo_translate(cr, dlg.x + dlg.w * 0.5, dlg.y + dlg.h * 0.5);
-    cairo_scale(cr, sc, sc);
-    cairo_translate(cr, -(dlg.x + dlg.w * 0.5), -(dlg.y + dlg.h * 0.5));
-    cairo_push_group(cr);
-    lui::drawRoundedRect(cr, dlg.x, dlg.y, dlg.w, dlg.h, ap.rounding.normal,
-                         ap.m3.m3surfaceContainerHigh);
+    p.save();
+    p.translate(dlg.x + dlg.w * 0.5, dlg.y + dlg.h * 0.5);
+    p.scale(sc, sc);
+    p.translate(-(dlg.x + dlg.w * 0.5), -(dlg.y + dlg.h * 0.5));
+    p.beginLayer();
+    p.fillRoundedRect(dlg, ltk::CornerRadii(ap.rounding.normal),
+                      ap.m3.m3surfaceContainerHigh);
 
     ui::UiTextOptions hOpts;
     hOpts.family = ap.fontFamily.main;
     hOpts.sizePx = ap.fontSize.larger;
     hOpts.weight = 500;
-    ui::drawUiText(cr, "Add task", ap.m3.m3onSurface,
+    ui::drawUiText(p, "Add task", ap.m3.m3onSurface,
                    Rect{dlg.x + 16.0, dlg.y + 14.0, dlg.w - 32.0, 24.0}, hOpts);
 
     Rect inpR{dlg.x + 16.0, dlg.y + 52.0, dlg.w - 32.0, 42.0};
-    lui::drawRoundedRect(cr, inpR.x, inpR.y, inpR.w, inpR.h,
-                         ap.rounding.verysmall, Color{0, 0, 0, 0},
-                         ap.colors.colPrimary, 2.0);
+    p.strokeRoundedRect(inpR, ltk::CornerRadii(ap.rounding.verysmall),
+                        ap.colors.colPrimary, 2.0);
     std::string txt = vs.todoInput.text();
     ui::UiTextOptions iOpts;
     iOpts.family = ap.fontFamily.main;
     iOpts.sizePx = ap.fontSize.small;
     iOpts.weight = 450;
-    ui::drawUiText(cr, txt.empty() ? "Task description" : txt,
+    ui::drawUiText(p, txt.empty() ? "Task description" : txt,
                    txt.empty() ? ap.m3.m3outline : ap.m3.m3onSurface,
                    Rect{inpR.x + 10.0, inpR.y, inpR.w - 20.0, inpR.h}, iOpts);
     pushHit(vs, SrHitKind::TodoModalInput, inpR);
@@ -422,33 +401,31 @@ void drawTodoTab(cairo_t *cr, const BarServices &svc, const Rect &area,
                           vs.hoverAnims.hover(kAnimTodoCancel),
                           vs.hoverAnims.press(kAnimTodoCancel));
     if (canBg.a > 0.001)
-      lui::drawRoundedRect(cr, cancelR.x, cancelR.y, cancelR.w, cancelR.h, 17.0,
-                           canBg);
+      p.fillRoundedRect(cancelR, ltk::CornerRadii(17.0), canBg);
     Color addBg = txt.empty()
                       ? ap.colors.colLayer2
                       : stateBg(ap.colors.colPrimary, ap.colors.colPrimaryHover,
                                 ap.colors.colPrimaryActive,
                                 vs.hoverAnims.hover(kAnimTodoAdd),
                                 vs.hoverAnims.press(kAnimTodoAdd));
-    lui::drawRoundedRect(cr, addR.x, addR.y, addR.w, addR.h, 17.0, addBg);
+    p.fillRoundedRect(addR, ltk::CornerRadii(17.0), addBg);
     ui::UiTextOptions bOpts;
     bOpts.family = ap.fontFamily.main;
     bOpts.sizePx = ap.fontSize.small;
     bOpts.weight = 500;
     bOpts.align = ui::Align::Center;
-    ui::drawUiText(cr, "Cancel", ap.colors.colPrimary, cancelR, bOpts);
-    ui::drawUiText(cr, "Add",
+    ui::drawUiText(p, "Cancel", ap.colors.colPrimary, cancelR, bOpts);
+    ui::drawUiText(p, "Add",
                    txt.empty() ? ap.colors.colSubtext : ap.colors.colOnPrimary,
                    addR, bOpts);
     pushHit(vs, SrHitKind::TodoModalCancel, cancelR, -1, "", kAnimTodoCancel);
     pushHit(vs, SrHitKind::TodoModalAdd, addR, -1, "", kAnimTodoAdd);
-    cairo_pop_group_to_source(cr);
-    cairo_paint_with_alpha(cr, mfAlpha);
-    cairo_restore(cr);
+    p.endLayer(mfAlpha);
+    p.restore();
   }
 }
 
-void drawTimerTab(cairo_t *cr, const BarServices &svc, const Rect &area,
+void drawTimerTab(ltk::Painter &p, const BarServices &svc, const Rect &area,
                   SidebarRightViewState &vs) {
   const auto &ap = svc.cfg.appearance();
   const auto &tm = svc.timers.state();
@@ -462,7 +439,7 @@ void drawTimerTab(cairo_t *cr, const BarServices &svc, const Rect &area,
                                          : static_cast<double>(vs.timerTab);
   double idx2 = (vs.timerTabIdx2 >= 0.0) ? vs.timerTabIdx2
                                          : static_cast<double>(vs.timerTab);
-  ui::drawSecondaryTabBar(cr, ap, tabBarR, tabs, idx1, idx2, vs.timerTab,
+  ui::drawSecondaryTabBar(p, ap, tabBarR, tabs, idx1, idx2, vs.timerTab,
                           hovers);
   double tw = tabBarR.w * 0.5;
   pushHit(vs, SrHitKind::TimerTab, Rect{tabBarR.x, tabBarR.y, tw, tabBarR.h}, 0,
@@ -480,7 +457,7 @@ void drawTimerTab(cairo_t *cr, const BarServices &svc, const Rect &area,
     double cy = body.y + circleSz * 0.5 + 8.0;
     double dur = std::max(1, tm.pomodoroLapDuration());
     double frac = std::clamp(tm.pomodoroSecondsLeft / dur, 0.0, 1.0);
-    ui::drawCircularProgress(cr, cx, cy, circleSz, 8.0, frac,
+    ui::drawCircularProgress(p, cx, cy, circleSz, 8.0, frac,
                              ap.colors.colPrimary,
                              ap.colors.colSecondaryContainer);
 
@@ -491,7 +468,7 @@ void drawTimerTab(cairo_t *cr, const BarServices &svc, const Rect &area,
     timeOpts.width = 0;
     timeOpts.align = ui::Align::Center;
     timeOpts.elideRight = false;
-    ui::drawUiText(cr, formatMmSs(tm.pomodoroSecondsLeft), ap.m3.m3onSurface,
+    ui::drawUiText(p, formatMmSs(tm.pomodoroSecondsLeft), ap.m3.m3onSurface,
                    Rect{cx - 80.0, cy - 32.0, 160.0, 44.0}, timeOpts);
 
     const char *phase = tm.pomodoroLongBreak ? "Long break"
@@ -502,19 +479,18 @@ void drawTimerTab(cairo_t *cr, const BarServices &svc, const Rect &area,
     phOpts.sizePx = ap.fontSize.normal;
     phOpts.weight = 450;
     phOpts.align = ui::Align::Center;
-    ui::drawUiText(cr, phase, ap.colors.colSubtext,
+    ui::drawUiText(p, phase, ap.colors.colSubtext,
                    Rect{cx - 70.0, cy + 12.0, 140.0, 22.0}, phOpts);
 
     Rect badgeR{cx + circleSz * 0.5 - 38.0, cy + circleSz * 0.5 - 38.0, 36.0,
                 36.0};
-    lui::drawRoundedRect(cr, badgeR.x, badgeR.y, 36.0, 36.0, 18.0,
-                         ap.colors.colLayer2);
+    p.fillRoundedRect(badgeR, ltk::CornerRadii(18.0), ap.colors.colLayer2);
     ui::UiTextOptions cyOpts;
     cyOpts.family = ap.fontFamily.main;
     cyOpts.sizePx = ap.fontSize.normal;
     cyOpts.weight = 500;
     cyOpts.align = ui::Align::Center;
-    ui::drawUiText(cr, std::to_string(tm.pomodoroCycle + 1),
+    ui::drawUiText(p, std::to_string(tm.pomodoroCycle + 1),
                    ap.colors.colOnLayer2, badgeR, cyOpts);
 
     double btnW = 90.0, btnH = 35.0;
@@ -536,13 +512,13 @@ void drawTimerTab(cairo_t *cr, const BarServices &svc, const Rect &area,
                           ap.colors.colPrimaryActive,
                           vs.hoverAnims.hover(kAnimPomoStart),
                           vs.hoverAnims.press(kAnimPomoStart));
-    lui::drawRoundedRect(cr, startR.x, startR.y, btnW, btnH, btnH * 0.5, sBg);
+    p.fillRoundedRect(startR, ltk::CornerRadii(btnH * 0.5), sBg);
     ui::UiTextOptions bOpts;
     bOpts.family = ap.fontFamily.main;
     bOpts.sizePx = ap.fontSize.normal;
     bOpts.weight = 500;
     bOpts.align = ui::Align::Center;
-    ui::drawUiText(cr, startLbl,
+    ui::drawUiText(p, startLbl,
                    running ? ap.colors.colOnSecondaryContainer
                            : ap.colors.colOnPrimary,
                    startR, bOpts);
@@ -555,9 +531,9 @@ void drawTimerTab(cairo_t *cr, const BarServices &svc, const Rect &area,
                         ap.colors.colErrorContainerActive,
                         vs.hoverAnims.hover(kAnimPomoReset),
                         vs.hoverAnims.press(kAnimPomoReset));
-    lui::drawRoundedRect(cr, resetR.x, resetR.y, btnW, btnH, btnH * 0.5,
-                         rBg.withAlpha(canReset ? 1.0 : 0.45));
-    ui::drawUiText(cr, "Reset",
+    p.fillRoundedRect(resetR, ltk::CornerRadii(btnH * 0.5),
+                      rBg.withAlpha(canReset ? 1.0 : 0.45));
+    ui::drawUiText(p, "Reset",
                    ap.colors.colOnErrorContainer.withAlpha(canReset ? 1.0
                                                                     : 0.45),
                    resetR, bOpts);
@@ -571,10 +547,10 @@ void drawTimerTab(cairo_t *cr, const BarServices &svc, const Rect &area,
 
     std::string mainTime = formatStopwatchMmSs(tm.stopwatchTime);
     std::string subCs = formatCentis(tm.stopwatchTime);
-    double mw = ui::measureUiText(cr, mainTime, ap.fontFamily.numbers, 40.0,
+    double mw = ui::measureUiText(&p, mainTime, ap.fontFamily.numbers, 40.0,
                                   450, 0)
                     .x;
-    double cw = ui::measureUiText(cr, ":" + subCs, ap.fontFamily.numbers, 26.0,
+    double cw = ui::measureUiText(&p, ":" + subCs, ap.fontFamily.numbers, 26.0,
                                   450, 0)
                     .x;
     double startX = cx - (mw + cw) * 0.5;
@@ -584,10 +560,10 @@ void drawTimerTab(cairo_t *cr, const BarServices &svc, const Rect &area,
     tOpts.weight = 450;
     tOpts.width = 0;
     tOpts.elideRight = false;
-    ui::drawUiText(cr, mainTime, ap.m3.m3onSurface,
+    ui::drawUiText(p, mainTime, ap.m3.m3onSurface,
                    Rect{startX, elapsedY, mw + 4.0, 48.0}, tOpts);
     tOpts.sizePx = 24.0;
-    ui::drawUiText(cr, ":" + subCs, ap.colors.colSubtext,
+    ui::drawUiText(p, ":" + subCs, ap.colors.colSubtext,
                    Rect{startX + mw + 2.0, elapsedY + 12.0, cw + 4.0, 34.0},
                    tOpts);
 
@@ -598,34 +574,33 @@ void drawTimerTab(cairo_t *cr, const BarServices &svc, const Rect &area,
       double totalH = tm.stopwatchLaps.size() * 34.0;
       vs.lapMaxScroll = std::max(0.0, totalH - lapR.h);
       vs.lapScrollY = std::clamp(vs.lapScrollY, 0.0, vs.lapMaxScroll);
-      cairo_save(cr);
-      cairo_rectangle(cr, lapR.x, lapR.y, lapR.w, lapR.h);
-      cairo_clip(cr);
+      p.save();
+      p.clipRect(lapR);
       double ly = lapR.y - vs.lapScrollY;
       for (int i = static_cast<int>(tm.stopwatchLaps.size()) - 1; i >= 0;
            --i) {
         int64_t val = tm.stopwatchLaps[i];
         int64_t prev = (i > 0) ? tm.stopwatchLaps[i - 1] : 0;
         Rect row{lapR.x, ly, lapR.w, 30.0};
-        lui::drawRoundedRect(cr, row.x, row.y, row.w, row.h, ap.rounding.small,
-                             ap.colors.colLayer2);
+        p.fillRoundedRect(row, ltk::CornerRadii(ap.rounding.small),
+                          ap.colors.colLayer2);
         ui::UiTextOptions lopts;
         lopts.family = ap.fontFamily.numbers;
         lopts.sizePx = ap.fontSize.small;
         lopts.weight = 450;
         lopts.width = 0;
-        ui::drawUiText(cr, std::to_string(i + 1) + ".", ap.colors.colSubtext,
+        ui::drawUiText(p, std::to_string(i + 1) + ".", ap.colors.colSubtext,
                        Rect{row.x + 10.0, row.y, 30.0, row.h}, lopts);
-        ui::drawUiText(cr, formatStopwatchMmSs(val) + "." + formatCentis(val),
+        ui::drawUiText(p, formatStopwatchMmSs(val) + "." + formatCentis(val),
                        ap.colors.colOnLayer1,
                        Rect{row.x + 42.0, row.y, 110.0, row.h}, lopts);
         lopts.sizePx = ap.fontSize.smaller;
         lopts.align = ui::Align::Right;
-        ui::drawUiText(cr, formatLapDelta(val - prev), ap.colors.colPrimary,
+        ui::drawUiText(p, formatLapDelta(val - prev), ap.colors.colPrimary,
                        Rect{row.x + row.w - 92.0, row.y, 82.0, row.h}, lopts);
         ly += 34.0;
       }
-      cairo_restore(cr);
+      p.restore();
     }
 
     Rect startR{cx - btnW - 4.0, by, btnW, btnH};
@@ -643,13 +618,13 @@ void drawTimerTab(cairo_t *cr, const BarServices &svc, const Rect &area,
                           ap.colors.colPrimaryActive,
                           vs.hoverAnims.hover(kAnimSwStart),
                           vs.hoverAnims.press(kAnimSwStart));
-    lui::drawRoundedRect(cr, startR.x, startR.y, btnW, btnH, btnH * 0.5, sBg);
+    p.fillRoundedRect(startR, ltk::CornerRadii(btnH * 0.5), sBg);
     ui::UiTextOptions bOpts;
     bOpts.family = ap.fontFamily.main;
     bOpts.sizePx = ap.fontSize.normal;
     bOpts.weight = 500;
     bOpts.align = ui::Align::Center;
-    ui::drawUiText(cr, startLbl,
+    ui::drawUiText(p, startLbl,
                    running ? ap.colors.colOnSecondaryContainer
                            : ap.colors.colOnPrimary,
                    startR, bOpts);
@@ -667,25 +642,25 @@ void drawTimerTab(cairo_t *cr, const BarServices &svc, const Rect &area,
                                     vs.hoverAnims.press(kAnimSwSec));
     Color secFg =
         running ? ap.colors.colOnLayer2 : ap.colors.colOnErrorContainer;
-    lui::drawRoundedRect(cr, secR.x, secR.y, btnW, btnH, btnH * 0.5,
-                         secBg.withAlpha(canSec || running ? 1.0 : 0.45));
-    ui::drawUiText(cr, running ? "Lap" : "Reset",
+    p.fillRoundedRect(secR, ltk::CornerRadii(btnH * 0.5),
+                      secBg.withAlpha(canSec || running ? 1.0 : 0.45));
+    ui::drawUiText(p, running ? "Lap" : "Reset",
                    secFg.withAlpha(canSec || running ? 1.0 : 0.45), secR,
                    bOpts);
     pushHit(vs, SrHitKind::StopwatchSecondary, secR, -1, "", kAnimSwSec);
   }
 }
 
-void drawBottomWidgetGroup(cairo_t *cr, const BarServices &svc,
-                           const Rect &area, SidebarRightViewState &vs) {
+void drawBottomWidgetGroup(ltk::Painter &p, const BarServices &svc,
+                           const Rect &area, SidebarRightViewState &vs,
+                           double effScale) {
   const auto &ap = svc.cfg.appearance();
   vs.bottomCardRect = area;
 
-  cairo_save(cr);
-  lui::roundedRectPath(cr, area.x, area.y, area.w, area.h, ap.rounding.normal);
-  lui::setColor(cr, ap.colors.colLayer1);
-  cairo_fill_preserve(cr);
-  cairo_clip(cr);
+  p.save();
+  p.fillRoundedRect(area, ltk::CornerRadii(ap.rounding.normal),
+                    ap.colors.colLayer1);
+  p.clipRoundedRect(area, ltk::CornerRadii(ap.rounding.normal));
 
   if (area.h < 90.0) {
     // Collapsed bar (smoothly visible when animating toward 54px)
@@ -697,9 +672,9 @@ void drawBottomWidgetGroup(cairo_t *cr, const BarServices &svc,
                          ap.colors.colLayer2Active,
                          vs.hoverAnims.hover(kAnimBottomCollapse),
                          vs.hoverAnims.press(kAnimBottomCollapse));
-    lui::drawRoundedRect(cr, expBtn.x, expBtn.y, 34.0, 34.0, 17.0,
-                         ebBg.withAlpha(ebBg.a * alpha));
-    ui::drawSymbol(cr, "keyboard_arrow_up", 20.0,
+    p.fillRoundedRect(expBtn, ltk::CornerRadii(17.0),
+                      ebBg.withAlpha(ebBg.a * alpha));
+    ui::drawSymbol(p, "keyboard_arrow_up", 20.0,
                    ap.colors.colOnLayer1.withAlpha(alpha), expBtn.x + 17.0,
                    expBtn.y + 17.0, 0.0);
     pushHit(vs, SrHitKind::BottomCollapse, expBtn, -1, "", kAnimBottomCollapse);
@@ -714,9 +689,9 @@ void drawBottomWidgetGroup(cairo_t *cr, const BarServices &svc,
     topts.sizePx = ap.fontSize.large;
     topts.weight = 450;
     topts.alpha = alpha;
-    ui::drawUiText(cr, txt, ap.colors.colOnLayer1,
+    ui::drawUiText(p, txt, ap.colors.colOnLayer1,
                    Rect{expBtn.x + 48.0, area.y, area.w - 68.0, area.h}, topts);
-    cairo_restore(cr);
+    p.restore();
     return;
   }
 
@@ -730,8 +705,8 @@ void drawBottomWidgetGroup(cairo_t *cr, const BarServices &svc,
                       ap.colors.colLayer2Active,
                       vs.hoverAnims.hover(kAnimBottomCollapse),
                       vs.hoverAnims.press(kAnimBottomCollapse));
-  lui::drawRoundedRect(cr, colBtn.x, colBtn.y, 34.0, 34.0, 17.0, cBg);
-  ui::drawSymbol(cr, "keyboard_arrow_down", 20.0, ap.colors.colOnLayer1,
+  p.fillRoundedRect(colBtn, ltk::CornerRadii(17.0), cBg);
+  ui::drawSymbol(p, "keyboard_arrow_down", 20.0, ap.colors.colOnLayer1,
                  colBtn.x + 17.0, colBtn.y + 17.0, 0.0);
   pushHit(vs, SrHitKind::BottomCollapse, colBtn, -1, "", kAnimBottomCollapse);
 
@@ -746,8 +721,8 @@ void drawBottomWidgetGroup(cairo_t *cr, const BarServices &svc,
                             ap.colors.colLayer2Active,
                             vs.hoverAnims.hover(kAnimBottomExpand),
                             vs.hoverAnims.press(kAnimBottomExpand));
-  lui::drawRoundedRect(cr, fullBtn.x, fullBtn.y, 34.0, 34.0, 17.0, fBg);
-  ui::drawSymbol(cr, vs.bottomExpanded ? "close_fullscreen" : "open_in_full",
+  p.fillRoundedRect(fullBtn, ltk::CornerRadii(17.0), fBg);
+  ui::drawSymbol(p, vs.bottomExpanded ? "close_fullscreen" : "open_in_full",
                  16.0,
                  vs.bottomExpanded ? ap.colors.colOnSecondaryContainer
                                    : ap.colors.colOnLayer1,
@@ -775,8 +750,9 @@ void drawBottomWidgetGroup(cairo_t *cr, const BarServices &svc,
                        ? vs.railIndicatorIdx
                        : static_cast<double>(vs.bottomTab);
   double indY = railStartY + railIdx * itemH + 4.0;
-  lui::drawRoundedRect(cr, railX, indY, railW, pillH, pillH * 0.5,
-                       ap.colors.colSecondaryContainer);
+  p.fillRoundedRect(Rect{railX, indY, railW, pillH},
+                    ltk::CornerRadii(pillH * 0.5),
+                    ap.colors.colSecondaryContainer);
 
   for (int i = 0; i < 3; ++i) {
     bool active = (vs.bottomTab == i);
@@ -788,10 +764,9 @@ void drawBottomWidgetGroup(cairo_t *cr, const BarServices &svc,
     if (!active && hov > 0.01) {
       Color hBg = stateBg(Color{0, 0, 0, 0}, ap.colors.colLayer1Hover,
                           ap.colors.colLayer1Active, hov, press);
-      lui::drawRoundedRect(cr, pillR.x, pillR.y, pillR.w, pillR.h, pillH * 0.5,
-                           hBg);
+      p.fillRoundedRect(pillR, ltk::CornerRadii(pillH * 0.5), hBg);
     }
-    ui::drawSymbol(cr, railTabs[i].icon, 24.0,
+    ui::drawSymbol(p, railTabs[i].icon, 24.0,
                    active ? ap.m3.m3onSecondaryContainer
                           : ap.colors.colOnLayer1,
                    pillR.x + pillR.w * 0.5, pillR.y + pillR.h * 0.5,
@@ -803,7 +778,7 @@ void drawBottomWidgetGroup(cairo_t *cr, const BarServices &svc,
     lopts.weight = 450;
     lopts.align = ui::Align::Center;
     lopts.elideRight = false;
-    ui::drawUiText(cr, railTabs[i].name, ap.colors.colOnLayer1,
+    ui::drawUiText(p, railTabs[i].name, ap.colors.colOnLayer1,
                    Rect{tr.x - 6.0, pillR.y + pillR.h + 2.0, tr.w + 12.0, 18.0},
                    lopts);
     pushHit(vs, SrHitKind::BottomRailTab, tr, i, "", aid);
@@ -811,25 +786,23 @@ void drawBottomWidgetGroup(cairo_t *cr, const BarServices &svc,
 
   // Right content area (with TabSwitchAnim slide + fade)
   Rect content{area.x + 78.0, area.y, area.w - 78.0, area.h};
-  cairo_save(cr);
+  p.save();
   if (std::abs(vs.bottomTabSlideY) > 0.1)
-    cairo_translate(cr, 0.0, vs.bottomTabSlideY);
+    p.translate(0.0, vs.bottomTabSlideY);
   bool useGroup = (vs.bottomTabFade < 0.999);
   if (useGroup)
-    cairo_push_group(cr);
+    p.beginLayer();
   if (vs.bottomTab == 0)
-    drawCalendarTab(cr, svc, content, vs);
+    drawCalendarTab(p, svc, content, vs, effScale);
   else if (vs.bottomTab == 1)
-    drawTodoTab(cr, svc, content, vs);
+    drawTodoTab(p, svc, content, vs);
   else
-    drawTimerTab(cr, svc, content, vs);
-  if (useGroup) {
-    cairo_pop_group_to_source(cr);
-    cairo_paint_with_alpha(cr, std::clamp(vs.bottomTabFade, 0.0, 1.0));
-  }
-  cairo_restore(cr);
+    drawTimerTab(p, svc, content, vs);
+  if (useGroup)
+    p.endLayer(std::clamp(vs.bottomTabFade, 0.0, 1.0));
+  p.restore();
 
-  cairo_restore(cr);
+  p.restore();
 }
 
 

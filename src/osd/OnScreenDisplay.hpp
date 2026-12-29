@@ -2,9 +2,9 @@
 
 #include "bar/BarState.hpp"
 #include "core/Types.hpp"
-#include "wayland/WaylandApp.hpp"
 
-#include <cairo/cairo.h>
+#include <logical-toolkit/SurfaceHost.hpp>
+
 #include <cstdint>
 #include <string>
 
@@ -24,21 +24,22 @@ struct OsdViewState {
   double openSpatial = 1.0;
 };
 
-void renderOsd(cairo_t *cr, const BarServices &svc, int winW, int winH,
+void renderOsd(ltk::Painter &p, const BarServices &svc, int winW, int winH,
                const OsdViewState &vs);
 
 class OnScreenDisplay {
 public:
-  OnScreenDisplay(WaylandApp &wl, BarServices &svc);
+  OnScreenDisplay(ltk::wayland::AppLoop &wl, BarServices &svc);
   ~OnScreenDisplay();
 
-  void setOutput(OutputInfo *out) {
+  void setOutput(ltk::wayland::OutputInfo *out) {
     if (output_ == out)
       return;
     output_ = out;
     if (surface_.isCreated())
       hideImmediate();
   }
+  void setTheme(const ltk::Theme &theme) { host_.setTheme(theme); }
   void show(OsdKind kind, const std::string &protectionMsg = "");
   void hide();
   void hideImmediate();
@@ -50,17 +51,17 @@ public:
   void requestRedraw();
 
 private:
-  void syncTargetFromServices(bool snapValue);
-  void render(cairo_t *cr, int w, int h);
+  void syncTargetFromServices();
 
-  WaylandApp &wl_;
+  ltk::wayland::AppLoop &wl_;
   BarServices &svc_;
-  OutputInfo *output_ = nullptr;
-  LayerSurface surface_;
+  ltk::wayland::OutputInfo *output_ = nullptr;
+  ltk::wayland::LayerSurface surface_;
+  ltk::SurfaceHost host_;
 
   OsdViewState vs_{};
-  SpringValue openAnim_{1.0};
-  SpringValue displayValueAnim_{0.0};
+  uint64_t openGen_ = 0;
+  uint64_t valGen_ = 0;
   bool showing_ = false;
   bool lastBottom_ = false;
   int lastCornerStyle_ = -1;

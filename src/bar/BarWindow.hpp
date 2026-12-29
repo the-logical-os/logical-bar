@@ -3,7 +3,8 @@
 #include "bar/BarPopups.hpp"
 #include "bar/BarState.hpp"
 #include "bar/BarWindowRender.hpp"
-#include "wayland/WaylandApp.hpp"
+
+#include <logical-toolkit/SurfaceHost.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -15,19 +16,20 @@ namespace lbar::bar {
 
 class BarWindow {
 public:
-  BarWindow(WaylandApp &wl, BarServices &svc, BarPopups &popups,
-            OutputInfo *output);
+  BarWindow(ltk::wayland::AppLoop &wl, BarServices &svc, BarPopups &popups,
+            ltk::wayland::OutputInfo *output);
   ~BarWindow();
 
   void create();
   void destroy();
   void applyConfig();
+  void setTheme(const ltk::Theme &theme) { host_.setTheme(theme); }
   void requestRedraw();
   void tick(double nowMs);
   uint64_t nextWakeupMs(uint64_t nowMs) const;
 
   const std::string &outputName() const { return outputName_; }
-  wl_surface *wlSurface() const { return surface_.surface(); }
+  wl_surface *wlSurface() const { return surface_.wlSurface(); }
 
   std::function<void()> onToggleSidebarLeft;
   std::function<void()> onToggleSidebarRight;
@@ -57,7 +59,7 @@ private:
     bool initialized = false;
   };
 
-  void render(cairo_t *cr, int w, int h);
+  void render(ltk::Painter &p, int w, int h);
   void handleMotion(double x, double y);
   void handleLeave();
   void handleButton(uint32_t button, bool pressed, double x, double y);
@@ -71,12 +73,14 @@ private:
   void commitTrayOrder();
   void moveTrayItemToOverflow(const std::string &itemId);
 
-  WaylandApp &wl_;
+  ltk::wayland::AppLoop &wl_;
   BarServices &svc_;
   BarPopups &popups_;
-  OutputInfo *output_ = nullptr;
+  ltk::wayland::OutputInfo *output_ = nullptr;
   std::string outputName_;
-  LayerSurface surface_;
+  ltk::wayland::LayerSurface surface_;
+  ltk::SurfaceHost host_;
+  ltk::wayland::CursorKind desiredCursor_ = ltk::wayland::CursorKind::Default;
 
   BarLayoutMetrics layout_{};
   bool hovered_ = false;

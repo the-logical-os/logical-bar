@@ -1,24 +1,61 @@
 #pragma once
 
-#include <logical-ui/LogicalUI.hpp>
+#include <logical-toolkit/Toolkit.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <ctime>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace lbar {
 
-using lui::AnimValue;
-using lui::Color;
-using lui::EasingType;
-using lui::MaterialColors;
-using lui::Rect;
-using lui::SpringSpec;
-using lui::SpringValue;
-using lui::Vec2;
+using ltk::AnimValue;
+using ltk::Color;
+using ltk::CornerRadii;
+using ltk::EasingType;
+using ltk::Rect;
+using ltk::SpringSpec;
+using ltk::SpringValue;
+using ltk::Vec2;
+
+struct MaterialColors {
+  bool darkmode = true;
+  Color m3background{};
+  Color m3onBackground{};
+  Color m3surface{};
+  Color m3surfaceBright{};
+  Color m3surfaceContainerLowest{};
+  Color m3surfaceContainerLow{};
+  Color m3surfaceContainer{};
+  Color m3surfaceContainerHigh{};
+  Color m3surfaceContainerHighest{};
+  Color m3onSurface{};
+  Color m3onSurfaceVariant{};
+  Color m3inverseSurface{};
+  Color m3inverseOnSurface{};
+  Color m3outline{};
+  Color m3outlineVariant{};
+  Color m3shadow{};
+  Color m3primary{};
+  Color m3onPrimary{};
+  Color m3primaryContainer{};
+  Color m3onPrimaryContainer{};
+  Color m3secondary{};
+  Color m3onSecondary{};
+  Color m3secondaryContainer{};
+  Color m3onSecondaryContainer{};
+  Color m3tertiary{};
+  Color m3onTertiary{};
+  Color m3tertiaryContainer{};
+  Color m3onTertiaryContainer{};
+  Color m3error{};
+  Color m3onError{};
+  Color m3errorContainer{};
+  Color m3onErrorContainer{};
+};
 
 // Material 3 Expressive motion physics tokens (mass = 1.0)
 namespace motion {
@@ -270,11 +307,12 @@ struct AppearancePalette {
   AppearanceFontSizes fontSize{};
   AppearanceFontFamilies fontFamily{};
   AppearanceSizes sizes{};
-  lui::Theme luiTheme{};
+  ltk::Theme ltkTheme{};
   double backgroundTransparency = 0.0;
   double contentTransparency = 0.9;
   double wallpaperVibrancy = 0.3;
 
+  bool applyColorToken(std::string_view key, const Color &c);
   void applyBaselineScheme(bool dark);
   void recompute(bool extraBackgroundTint, bool transparencyEnable,
                  bool transparencyAutomatic, double manualBgTransparency,

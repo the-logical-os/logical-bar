@@ -1,9 +1,5 @@
 #include "media/MediaControls.hpp"
 
-#include "wayland/WlrLayerShellProtocol.hpp"
-
-#include <gdk-pixbuf/gdk-pixbuf.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -73,26 +69,9 @@ std::string filePathFromUrl(const std::string &url) {
   return decoded;
 }
 
-void destroyArtEntry(CoverArtCacheEntry &e) {
-  if (e.art) {
-    cairo_surface_destroy(e.art);
-    e.art = nullptr;
-  }
-  if (e.blurred) {
-    cairo_surface_destroy(e.blurred);
-    e.blurred = nullptr;
-  }
-}
-
 void setArtCacheEntry(MediaControlsViewState &vs, const std::string &key,
                       CoverArtCacheEntry entry) {
-  auto it = vs.artCache.find(key);
-  if (it != vs.artCache.end()) {
-    destroyArtEntry(it->second);
-    it->second = entry;
-  } else {
-    vs.artCache.emplace(key, entry);
-  }
+  vs.artCache[key] = std::move(entry);
 }
 
 void evictStaleCaches(MediaControlsViewState &vs,
@@ -116,7 +95,6 @@ void evictStaleCaches(MediaControlsViewState &vs,
     for (auto it = vs.artCache.begin();
          it != vs.artCache.end() && vs.artCache.size() > 16;) {
       if (activeUrls.count(it->first) == 0) {
-        destroyArtEntry(it->second);
         it = vs.artCache.erase(it);
       } else {
         ++it;
@@ -138,154 +116,154 @@ struct DecodedArt {
 
 DecodedArt decodeArtPixelsFromFile(const std::string &path) {
   DecodedArt out;
-  GError *err = nullptr;
-  GdkPixbuf *pb =
-      gdk_pixbuf_new_from_file_at_scale(path.c_str(), 228, 228, TRUE, &err);
-  if (!pb) {
-    if (err)
-      g_error_free(err);
+  int origW = 0;
+  int origH = 0;
+  if (!ltk::Image::decodeToArgb32(path, 228, out.w, out.h, origW, origH,
+                                  out.artArgb) ||
+      out.w <= 0 || out.h <= 0 ||
+      out.artArgb.size() < static_cast<size_t>(out.w) * static_cast<size_t>(out.h)) {
+    out.w = 0;
+    out.h = 0;
+    out.artArgb.clear();
     return out;
   }
+  out.loaded = true;
 
-  // Decode main image to premultiplied ARGB32 on worker thread (no Cairo calls).
-  int w = gdk_pixbuf_get_width(pb);
-  int h = gdk_pixbuf_get_height(pb);
-  int rs = gdk_pixbuf_get_rowstride(pb);
-  int nc = gdk_pixbuf_get_n_channels(pb);
-  bool hasAlpha = gdk_pixbuf_get_has_alpha(pb);
-  const guchar *src = gdk_pixbuf_get_pixels(pb);
-  if (w > 0 && h > 0 && src && nc >= 3) {
-    out.w = w;
-    out.h = h;
-    out.artArgb.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
-    for (int y = 0; y < h; ++y) {
-      const guchar *sr = src + y * rs;
-      uint32_t *dr = out.artArgb.data() + static_cast<size_t>(y) * w;
-      for (int x = 0; x < w; ++x) {
-        guchar r = sr[x * nc + 0];
-        guchar g = sr[x * nc + 1];
-        guchar b = sr[x * nc + 2];
-        guchar a = (hasAlpha && nc >= 4) ? sr[x * nc + 3] : 255;
-        uint32_t pr = (r * a + 127) / 255;
-        uint32_t pg = (g * a + 127) / 255;
-        uint32_t pb_ = (b * a + 127) / 255;
-        dr[x] = (static_cast<uint32_t>(a) << 24) | (pr << 16) | (pg << 8) | pb_;
-      }
+  // Average unpremultiplied RGB for dominant color (matches 1x1 downscale).
+  double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+  double sumW = 0.0;
+  size_t totalPx = static_cast<size_t>(out.w) * static_cast<size_t>(out.h);
+  for (size_t i = 0; i < totalPx; ++i) {
+    uint32_t px = out.artArgb[i];
+    double a = static_cast<double>((px >> 24) & 0xFFu);
+    if (a > 0.0) {
+      double inv = 1.0 / 255.0;
+      double r = static_cast<double>((px >> 16) & 0xFFu);
+      double g = static_cast<double>((px >> 8) & 0xFFu);
+      double b = static_cast<double>(px & 0xFFu);
+      sumR += r * inv;
+      sumG += g * inv;
+      sumB += b * inv;
+      sumW += a * inv;
     }
-    out.loaded = true;
+  }
+  if (sumW > 1e-4) {
+    out.dominant = Color{std::clamp(sumR / sumW, 0.0, 1.0),
+                         std::clamp(sumG / sumW, 0.0, 1.0),
+                         std::clamp(sumB / sumW, 0.0, 1.0), 1.0};
   }
 
-  // Downscale + 3-pass separable box blur for background cover art.
+  // Bilinear downscale + 3-pass separable box blur for background cover art.
   constexpr int bw = 96;
   constexpr int bh = 36;
-  GdkPixbuf *scaled =
-      gdk_pixbuf_scale_simple(pb, bw, bh, GDK_INTERP_BILINEAR);
-  if (scaled) {
-    int srs = gdk_pixbuf_get_rowstride(scaled);
-    int snc = gdk_pixbuf_get_n_channels(scaled);
-    const guchar *px = gdk_pixbuf_get_pixels(scaled);
-    std::vector<uint8_t> tmp(bw * bh * 3);
-    std::vector<uint8_t> cur(bw * bh * 3);
-    for (int y = 0; y < bh; ++y) {
-      for (int x = 0; x < bw; ++x) {
-        cur[(y * bw + x) * 3 + 0] = px[y * srs + x * snc + 0];
-        cur[(y * bw + x) * 3 + 1] = px[y * srs + x * snc + 1];
-        cur[(y * bw + x) * 3 + 2] = px[y * srs + x * snc + 2];
-      }
+  std::vector<uint8_t> tmp(bw * bh * 3);
+  std::vector<uint8_t> cur(bw * bh * 3);
+  auto sampleUnpremul = [&](int sx, int sy, double &or_, double &og, double &ob) {
+    sx = std::clamp(sx, 0, out.w - 1);
+    sy = std::clamp(sy, 0, out.h - 1);
+    uint32_t px = out.artArgb[static_cast<size_t>(sy) * out.w + sx];
+    uint32_t a = (px >> 24) & 0xFFu;
+    if (a == 0) {
+      or_ = og = ob = 0.0;
+      return;
     }
-    g_object_unref(scaled);
-
-    constexpr int kR = 3;
-    for (int pass = 0; pass < 3; ++pass) {
-      for (int y = 0; y < bh; ++y) {
-        for (int x = 0; x < bw; ++x) {
-          int r = 0, g = 0, b = 0, cnt = 0;
-          for (int dx = -kR; dx <= kR; ++dx) {
-            int nx = std::clamp(x + dx, 0, bw - 1);
-            size_t idx = static_cast<size_t>(y * bw + nx) * 3;
-            r += cur[idx + 0];
-            g += cur[idx + 1];
-            b += cur[idx + 2];
-            ++cnt;
-          }
-          size_t oidx = static_cast<size_t>(y * bw + x) * 3;
-          tmp[oidx + 0] = static_cast<uint8_t>(r / cnt);
-          tmp[oidx + 1] = static_cast<uint8_t>(g / cnt);
-          tmp[oidx + 2] = static_cast<uint8_t>(b / cnt);
-        }
-      }
-      for (int y = 0; y < bh; ++y) {
-        for (int x = 0; x < bw; ++x) {
-          int r = 0, g = 0, b = 0, cnt = 0;
-          for (int dy = -kR; dy <= kR; ++dy) {
-            int ny = std::clamp(y + dy, 0, bh - 1);
-            size_t idx = static_cast<size_t>(ny * bw + x) * 3;
-            r += tmp[idx + 0];
-            g += tmp[idx + 1];
-            b += tmp[idx + 2];
-            ++cnt;
-          }
-          size_t oidx = static_cast<size_t>(y * bw + x) * 3;
-          cur[oidx + 0] = static_cast<uint8_t>(r / cnt);
-          cur[oidx + 1] = static_cast<uint8_t>(g / cnt);
-          cur[oidx + 2] = static_cast<uint8_t>(b / cnt);
-        }
-      }
-    }
-    out.bw = bw;
-    out.bh = bh;
-    out.blurArgb.resize(static_cast<size_t>(bw) * static_cast<size_t>(bh));
-    for (int y = 0; y < bh; ++y) {
-      for (int x = 0; x < bw; ++x) {
-        size_t idx = static_cast<size_t>(y * bw + x) * 3;
-        out.blurArgb[static_cast<size_t>(y) * bw + x] =
-            0xFF000000u | (static_cast<uint32_t>(cur[idx + 0]) << 16) |
-            (static_cast<uint32_t>(cur[idx + 1]) << 8) |
-            static_cast<uint32_t>(cur[idx + 2]);
-      }
+    double scale = (a == 255) ? 1.0 : (255.0 / static_cast<double>(a));
+    or_ = std::min(255.0, static_cast<double>((px >> 16) & 0xFFu) * scale);
+    og = std::min(255.0, static_cast<double>((px >> 8) & 0xFFu) * scale);
+    ob = std::min(255.0, static_cast<double>(px & 0xFFu) * scale);
+  };
+  for (int y = 0; y < bh; ++y) {
+    double fy = (static_cast<double>(y) + 0.5) * out.h / bh - 0.5;
+    int y0 = static_cast<int>(std::floor(fy));
+    double wy = fy - y0;
+    for (int x = 0; x < bw; ++x) {
+      double fx = (static_cast<double>(x) + 0.5) * out.w / bw - 0.5;
+      int x0 = static_cast<int>(std::floor(fx));
+      double wx = fx - x0;
+      double r00, g00, b00, r10, g10, b10, r01, g01, b01, r11, g11, b11;
+      sampleUnpremul(x0, y0, r00, g00, b00);
+      sampleUnpremul(x0 + 1, y0, r10, g10, b10);
+      sampleUnpremul(x0, y0 + 1, r01, g01, b01);
+      sampleUnpremul(x0 + 1, y0 + 1, r11, g11, b11);
+      double r0 = r00 + (r10 - r00) * wx;
+      double g0 = g00 + (g10 - g00) * wx;
+      double b0 = b00 + (b10 - b00) * wx;
+      double r1 = r01 + (r11 - r01) * wx;
+      double g1 = g01 + (g11 - g01) * wx;
+      double b1 = b01 + (b11 - b01) * wx;
+      size_t idx = static_cast<size_t>(y * bw + x) * 3;
+      cur[idx + 0] = static_cast<uint8_t>(std::clamp(std::round(r0 + (r1 - r0) * wy), 0.0, 255.0));
+      cur[idx + 1] = static_cast<uint8_t>(std::clamp(std::round(g0 + (g1 - g0) * wy), 0.0, 255.0));
+      cur[idx + 2] = static_cast<uint8_t>(std::clamp(std::round(b0 + (b1 - b0) * wy), 0.0, 255.0));
     }
   }
 
-  GdkPixbuf *one = gdk_pixbuf_scale_simple(pb, 1, 1, GDK_INTERP_BILINEAR);
-  if (one) {
-    const guchar *px = gdk_pixbuf_get_pixels(one);
-    out.dominant = Color{px[0] / 255.0, px[1] / 255.0, px[2] / 255.0, 1.0};
-    g_object_unref(one);
+  constexpr int kR = 3;
+  for (int pass = 0; pass < 3; ++pass) {
+    for (int y = 0; y < bh; ++y) {
+      for (int x = 0; x < bw; ++x) {
+        int r = 0, g = 0, b = 0, cnt = 0;
+        for (int dx = -kR; dx <= kR; ++dx) {
+          int nx = std::clamp(x + dx, 0, bw - 1);
+          size_t idx = static_cast<size_t>(y * bw + nx) * 3;
+          r += cur[idx + 0];
+          g += cur[idx + 1];
+          b += cur[idx + 2];
+          ++cnt;
+        }
+        size_t oidx = static_cast<size_t>(y * bw + x) * 3;
+        tmp[oidx + 0] = static_cast<uint8_t>(r / cnt);
+        tmp[oidx + 1] = static_cast<uint8_t>(g / cnt);
+        tmp[oidx + 2] = static_cast<uint8_t>(b / cnt);
+      }
+    }
+    for (int y = 0; y < bh; ++y) {
+      for (int x = 0; x < bw; ++x) {
+        int r = 0, g = 0, b = 0, cnt = 0;
+        for (int dy = -kR; dy <= kR; ++dy) {
+          int ny = std::clamp(y + dy, 0, bh - 1);
+          size_t idx = static_cast<size_t>(ny * bw + x) * 3;
+          r += tmp[idx + 0];
+          g += tmp[idx + 1];
+          b += tmp[idx + 2];
+          ++cnt;
+        }
+        size_t oidx = static_cast<size_t>(y * bw + x) * 3;
+        cur[oidx + 0] = static_cast<uint8_t>(r / cnt);
+        cur[oidx + 1] = static_cast<uint8_t>(g / cnt);
+        cur[oidx + 2] = static_cast<uint8_t>(b / cnt);
+      }
+    }
   }
-  g_object_unref(pb);
+  out.bw = bw;
+  out.bh = bh;
+  out.blurArgb.resize(static_cast<size_t>(bw) * static_cast<size_t>(bh));
+  for (int y = 0; y < bh; ++y) {
+    for (int x = 0; x < bw; ++x) {
+      size_t idx = static_cast<size_t>(y * bw + x) * 3;
+      out.blurArgb[static_cast<size_t>(y) * bw + x] =
+          0xFF000000u | (static_cast<uint32_t>(cur[idx + 0]) << 16) |
+          (static_cast<uint32_t>(cur[idx + 1]) << 8) |
+          static_cast<uint32_t>(cur[idx + 2]);
+    }
+  }
   return out;
-}
-
-cairo_surface_t *createCairoFromArgb(int w, int h,
-                                     const std::vector<uint32_t> &px) {
-  if (w <= 0 || h <= 0 ||
-      px.size() < static_cast<size_t>(w) * static_cast<size_t>(h)) {
-    return nullptr;
-  }
-  auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
-  if (!surf || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
-    if (surf)
-      cairo_surface_destroy(surf);
-    return nullptr;
-  }
-  int ds = cairo_image_surface_get_stride(surf);
-  guchar *dst = cairo_image_surface_get_data(surf);
-  for (int y = 0; y < h; ++y) {
-    std::memcpy(dst + y * ds, px.data() + static_cast<size_t>(y) * w,
-                static_cast<size_t>(w) * sizeof(uint32_t));
-  }
-  cairo_surface_mark_dirty(surf);
-  return surf;
 }
 
 CoverArtCacheEntry finalizeArtOnMainThread(const DecodedArt &dec) {
   CoverArtCacheEntry out;
   out.dominant = dec.dominant;
-  if (!dec.loaded)
+  if (!dec.loaded || dec.w <= 0 || dec.h <= 0 || dec.artArgb.empty())
     return out;
-  out.art = createCairoFromArgb(dec.w, dec.h, dec.artArgb);
-  out.blurred = createCairoFromArgb(dec.bw, dec.bh, dec.blurArgb);
-  out.loaded = (out.art != nullptr);
+  out.art = ltk::Image::fromArgb32Premul(
+      reinterpret_cast<const uint8_t *>(dec.artArgb.data()), dec.w, dec.h,
+      dec.w * 4);
+  if (dec.bw > 0 && dec.bh > 0 && !dec.blurArgb.empty()) {
+    out.blurred = ltk::Image::fromArgb32Premul(
+        reinterpret_cast<const uint8_t *>(dec.blurArgb.data()), dec.bw, dec.bh,
+        dec.bw * 4);
+  }
+  out.loaded = out.art.valid();
   return out;
 }
 
@@ -396,7 +374,7 @@ BlendedPalette makeAdaptedScheme(const AppearancePalette &ap,
   return b;
 }
 
-void drawSpectrumVisualizer(cairo_t *cr, const Rect &card,
+void drawSpectrumVisualizer(ltk::Painter &p, const Rect &card,
                             const std::vector<double> &bands,
                             const Color &color) {
   size_t n = bands.size();
@@ -442,28 +420,27 @@ void drawSpectrumVisualizer(cairo_t *cr, const Rect &card,
   auto ptY = [&](size_t i) { return baseY - smooth[i] * maxH; };
 
   auto traceCurve = [&]() {
-    cairo_move_to(cr, ptX(0), ptY(0));
+    p.moveTo(ptX(0), ptY(0));
     for (size_t i = 1; i + 1 < n; ++i) {
       double cx = ptX(i);
       double cy = ptY(i);
       double mx = 0.5 * (cx + ptX(i + 1));
       double my = 0.5 * (cy + ptY(i + 1));
-      // Quadratic Bezier promoted to cubic Bezier
       double px0 = (i == 1) ? ptX(0) : 0.5 * (ptX(i - 1) + cx);
       double py0 = (i == 1) ? ptY(0) : 0.5 * (ptY(i - 1) + cy);
       double c1x = px0 + (2.0 / 3.0) * (cx - px0);
       double c1y = py0 + (2.0 / 3.0) * (cy - py0);
       double c2x = mx + (2.0 / 3.0) * (cx - mx);
       double c2y = my + (2.0 / 3.0) * (cy - my);
-      cairo_curve_to(cr, c1x, c1y, c2x, c2y, mx, my);
+      p.curveTo(c1x, c1y, c2x, c2y, mx, my);
     }
-    cairo_line_to(cr, ptX(n - 1), ptY(n - 1));
+    p.lineTo(ptX(n - 1), ptY(n - 1));
   };
 
-  cairo_save(cr);
-  cairo_new_path(cr);
-  cairo_move_to(cr, card.x, baseY);
-  cairo_line_to(cr, ptX(0), ptY(0));
+  p.save();
+  p.beginPath();
+  p.moveTo(card.x, baseY);
+  p.lineTo(ptX(0), ptY(0));
   for (size_t i = 1; i + 1 < n; ++i) {
     double cx = ptX(i);
     double cy = ptY(i);
@@ -475,28 +452,25 @@ void drawSpectrumVisualizer(cairo_t *cr, const Rect &card,
     double c1y = py0 + (2.0 / 3.0) * (cy - py0);
     double c2x = mx + (2.0 / 3.0) * (cx - mx);
     double c2y = my + (2.0 / 3.0) * (cy - my);
-    cairo_curve_to(cr, c1x, c1y, c2x, c2y, mx, my);
+    p.curveTo(c1x, c1y, c2x, c2y, mx, my);
   }
-  cairo_line_to(cr, ptX(n - 1), ptY(n - 1));
-  cairo_line_to(cr, card.x + card.w, baseY);
-  cairo_close_path(cr);
-  lui::setColor(cr, color.withAlpha(0.18));
-  cairo_fill(cr);
+  p.lineTo(ptX(n - 1), ptY(n - 1));
+  p.lineTo(card.x + card.w, baseY);
+  p.closePath();
+  p.fillPath(color.withAlpha(0.18));
 
-  cairo_new_path(cr);
+  p.beginPath();
   traceCurve();
-  lui::setColor(cr, color.withAlpha(0.32));
-  cairo_set_line_width(cr, 1.2);
-  cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-  cairo_stroke(cr);
-  cairo_restore(cr);
+  p.strokePath(color.withAlpha(0.32), 1.2, ltk::LineCap::Round,
+               ltk::LineJoin::Round);
+  p.restore();
 }
 
 // Exact port of StyledSlider.Configuration.Wavy + WavyLine.qml (always wavy when canSeek)
-void drawWavySeekSlider(cairo_t *cr, const Rect &r, double value, double phase,
-                        bool wavy, const Color &highlight, const Color &track,
-                        const Color &stopDot, const Color &stopDotHighlighted,
-                        bool pressed) {
+void drawWavySeekSlider(ltk::Painter &p, const Rect &r, double value,
+                        double phase, bool wavy, const Color &highlight,
+                        const Color &track, const Color &stopDot,
+                        const Color &stopDotHighlighted, bool pressed) {
   double v = std::clamp(value, 0.0, 1.0);
   double cy = r.y + r.h * 0.5;
   double lineH = 4.0;
@@ -517,12 +491,7 @@ void drawWavySeekSlider(cairo_t *cr, const Rect &r, double value, double phase,
       double x0 = fillStart + lineH * 0.5;
       double x1 = fillEnd - lineH * 0.5;
       if (x1 > x0) {
-        cairo_save(cr);
-        lui::setColor(cr, highlight);
-        cairo_set_line_width(cr, lineH);
-        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-        cairo_new_path(cr);
+        p.beginPath();
         int steps = std::max(12, static_cast<int>(std::ceil(x1 - x0)));
         for (int i = 0; i <= steps; ++i) {
           double px = x0 + (x1 - x0) * (static_cast<double>(i) / steps);
@@ -530,16 +499,17 @@ void drawWavySeekSlider(cairo_t *cr, const Rect &r, double value, double phase,
           double py = cy + ampPx * std::sin(6.0 * 2.0 * kPi * localX / fullLen +
                                             phase);
           if (i == 0)
-            cairo_move_to(cr, px, py);
+            p.moveTo(px, py);
           else
-            cairo_line_to(cr, px, py);
+            p.lineTo(px, py);
         }
-        cairo_stroke(cr);
-        cairo_restore(cr);
+        p.strokePath(highlight, lineH, ltk::LineCap::Round,
+                     ltk::LineJoin::Round);
       }
     } else {
-      lui::drawRoundedRect(cr, fillStart, cy - lineH * 0.5,
-                           fillEnd - fillStart, lineH, lineH * 0.5, highlight);
+      p.fillRoundedRect(Rect{fillStart, cy - lineH * 0.5, fillEnd - fillStart,
+                             lineH},
+                        ltk::CornerRadii(lineH * 0.5), highlight);
     }
   }
 
@@ -547,19 +517,22 @@ void drawWavySeekSlider(cairo_t *cr, const Rect &r, double value, double phase,
   double trackStart = handleX + handleMargins + handleW * 0.5;
   double trackEnd = r.x + r.w;
   if (trackEnd > trackStart + 0.5) {
-    lui::drawRoundedRect(cr, trackStart, cy - lineH * 0.5,
-                         trackEnd - trackStart, lineH, lineH * 0.5, track);
+    p.fillRoundedRect(Rect{trackStart, cy - lineH * 0.5, trackEnd - trackStart,
+                           lineH},
+                      ltk::CornerRadii(lineH * 0.5), track);
   }
 
   // Stop indicator dot at normalized value 1.0
   double dotCx = r.x + handleMargins + effectiveW;
-  lui::drawRoundedRect(cr, dotCx - trackDotSize * 0.5, cy - trackDotSize * 0.5,
-                       trackDotSize, trackDotSize, trackDotSize * 0.5,
-                       (v < 0.99) ? stopDot : stopDotHighlighted);
+  p.fillRoundedRect(Rect{dotCx - trackDotSize * 0.5, cy - trackDotSize * 0.5,
+                         trackDotSize, trackDotSize},
+                    ltk::CornerRadii(trackDotSize * 0.5),
+                    (v < 0.99) ? stopDot : stopDotHighlighted);
 
   // Tall 24px vertical pill handle
-  lui::drawRoundedRect(cr, handleX - handleW * 0.5, cy - handleH * 0.5, handleW,
-                       handleH, handleW * 0.5, highlight);
+  p.fillRoundedRect(Rect{handleX - handleW * 0.5, cy - handleH * 0.5, handleW,
+                         handleH},
+                    ltk::CornerRadii(handleW * 0.5), highlight);
 }
 
 int computeSurfaceHeight(const BarServices &svc) {
@@ -574,17 +547,9 @@ int computeSurfaceHeight(const BarServices &svc) {
 
 MediaControlsViewState::~MediaControlsViewState() { clearArtCache(); }
 
-void MediaControlsViewState::clearArtCache() {
-  for (auto &[k, e] : artCache) {
-    if (e.art)
-      cairo_surface_destroy(e.art);
-    if (e.blurred)
-      cairo_surface_destroy(e.blurred);
-  }
-  artCache.clear();
-}
+void MediaControlsViewState::clearArtCache() { artCache.clear(); }
 
-void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
+void renderMediaControls(ltk::Painter &p, const BarServices &svc, int winW,
                          int winH, MediaControlsViewState &vs, uint64_t nowMs) {
   (void)winH;
   double open = std::clamp(vs.openFrac, 0.0, 1.0);
@@ -595,11 +560,11 @@ void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
   const auto &ap = svc.cfg.appearance();
   vs.hits.clear();
 
-  cairo_save(cr);
+  p.save();
   double slideY = (1.0 - vs.openSpatial) * (cfg.bottom ? 8.0 : -8.0);
-  cairo_translate(cr, 0.0, slideY);
+  p.translate(0.0, slideY);
   if (open < 0.999)
-    cairo_push_group(cr);
+    p.beginLayer();
 
   const auto &players = svc.mpris.players();
   double rad = 19.0;
@@ -610,15 +575,15 @@ void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
                             static_cast<double>(winW) - kElevationMargin * 2.0);
     double cardH = 88.0;
     Rect card{kElevationMargin, kElevationMargin, cardW, cardH};
-    lui::drawSoftShadow(cr, card.x, card.y, card.w, card.h, rad,
-                        ap.colors.colShadow, 10.0, 2.0);
-    lui::drawRoundedRect(cr, card.x, card.y, card.w, card.h, rad,
-                         ap.colors.colLayer0, ap.colors.colLayer0Border, 1.0);
+    p.drawShadow(card, ltk::CornerRadii(rad), ap.colors.colShadow, 10.0, 2.0);
+    p.fillRoundedRect(card, ltk::CornerRadii(rad), ap.colors.colLayer0);
+    p.strokeRoundedRect(card, ltk::CornerRadii(rad), ap.colors.colLayer0Border,
+                        1.0);
     ui::UiTextOptions topts;
     topts.family = ap.fontFamily.main;
     topts.sizePx = ap.fontSize.large;
     topts.weight = 500;
-    ui::drawUiText(cr, "No active player", ap.colors.colOnLayer0,
+    ui::drawUiText(p, "No active player", ap.colors.colOnLayer0,
                    Rect{card.x + pad, card.y + pad, card.w - pad * 2.0, 22.0},
                    topts);
     ui::UiTextOptions sopts;
@@ -627,7 +592,7 @@ void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
     sopts.weight = 400;
     sopts.wrap = true;
     sopts.maxLines = 2;
-    ui::drawUiText(cr,
+    ui::drawUiText(p,
                    "Make sure your player has MPRIS support\nor check duplicate "
                    "filtering",
                    ap.colors.colSubtext,
@@ -638,14 +603,14 @@ void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
     int count = std::min(static_cast<int>(players.size()), kMaxShownPlayers);
     double curY = kElevationMargin;
     for (int i = 0; i < count; ++i) {
-      const auto &p = players[i];
+      const auto &pl = players[i];
       double cardW = std::max(200.0, static_cast<double>(winW) -
                                          kElevationMargin * 2.0);
       double cardH = static_cast<double>(kWidgetH - kElevationMargin * 2);
       Rect card{kElevationMargin, curY, cardW, cardH};
 
-      double playMorphRaw = p.isPlaying ? 1.0 : 0.0;
-      auto ait = vs.playerAnims.find(p.dbusName);
+      double playMorphRaw = pl.isPlaying ? 1.0 : 0.0;
+      auto ait = vs.playerAnims.find(pl.dbusName);
       if (ait != vs.playerAnims.end() && ait->second.initialized) {
         playMorphRaw = ait->second.playMorph.value();
       }
@@ -653,8 +618,8 @@ void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
 
       // Exact AdaptedMaterialScheme palette from PlayerControl.qml (80% art + 20% primaryContainer)
       CoverArtCacheEntry *artEntry = nullptr;
-      auto artIt = vs.artCache.find(p.artUrl);
-      if (!p.artUrl.empty() && artIt != vs.artCache.end() && artIt->second.loaded)
+      auto artIt = vs.artCache.find(pl.artUrl);
+      if (!pl.artUrl.empty() && artIt != vs.artCache.end() && artIt->second.loaded)
         artEntry = &artIt->second;
 
       Color artDominant =
@@ -663,37 +628,25 @@ void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
                    : ap.m3.m3secondaryContainer;
       BlendedPalette blended = makeAdaptedScheme(ap, artDominant);
 
-      lui::drawSoftShadow(cr, card.x, card.y, card.w, card.h, rad,
-                          ap.colors.colShadow, 10.0, 2.0);
-      cairo_save(cr);
-      lui::roundedRectPath(cr, card.x, card.y, card.w, card.h, rad);
-      lui::setColor(cr, blended.colLayer0);
-      cairo_fill_preserve(cr);
-      cairo_clip(cr);
+      p.drawShadow(card, ltk::CornerRadii(rad), ap.colors.colShadow, 10.0, 2.0);
+      p.save();
+      p.fillRoundedRect(card, ltk::CornerRadii(rad), blended.colLayer0);
+      p.clipRoundedRect(card, ltk::CornerRadii(rad));
 
       // Blurred cover art backdrop (1.0 opacity, overlaid with blended.colLayer0 at 0.7)
-      if (artEntry && artEntry->blurred) {
-        double bw = cairo_image_surface_get_width(artEntry->blurred);
-        double bh = cairo_image_surface_get_height(artEntry->blurred);
-        double sc = std::max(card.w / std::max(1.0, bw),
-                             card.h / std::max(1.0, bh));
-        cairo_save(cr);
-        cairo_translate(cr, card.x + (card.w - bw * sc) * 0.5,
-                        card.y + (card.h - bh * sc) * 0.5);
-        cairo_scale(cr, sc, sc);
-        cairo_set_source_surface(cr, artEntry->blurred, 0, 0);
-        cairo_paint(cr);
-        cairo_restore(cr);
-        lui::drawRoundedRect(cr, card.x, card.y, card.w, card.h, rad,
-                             blended.colLayer0.withAlpha(0.7));
+      if (artEntry && artEntry->blurred.valid()) {
+        p.drawImage(artEntry->blurred, card, ltk::ImageFit::Cover,
+                    ltk::CornerRadii(0.0));
+        p.fillRoundedRect(card, ltk::CornerRadii(rad),
+                          blended.colLayer0.withAlpha(0.7));
       }
 
       // Real audio spectrum visualizer along bottom edge (flat when silent)
       if (ait != vs.playerAnims.end() && ait->second.initialized) {
-        drawSpectrumVisualizer(cr, card, ait->second.displayBands,
+        drawSpectrumVisualizer(p, card, ait->second.displayBands,
                                blended.colPrimary);
-      } else if (p.isPlaying) {
-        drawSpectrumVisualizer(cr, card, svc.spectrum.bands(),
+      } else if (pl.isPlaying) {
+        drawSpectrumVisualizer(p, card, svc.spectrum.bands(),
                                blended.colPrimary);
       }
 
@@ -701,33 +654,21 @@ void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
       double m = 13.0;
       double artSz = card.h - m * 2.0; // 114px
       Rect artR{card.x + m, card.y + m, artSz, artSz};
-      cairo_save(cr);
-      lui::roundedRectPath(cr, artR.x, artR.y, artR.w, artR.h,
-                           ap.rounding.verysmall);
-      lui::setColor(cr, blended.colLayer1.withAlpha(0.5));
-      cairo_fill_preserve(cr);
-      cairo_clip(cr);
-      if (artEntry && artEntry->art) {
-        double aw = cairo_image_surface_get_width(artEntry->art);
-        double ah = cairo_image_surface_get_height(artEntry->art);
-        double sc = std::max(artR.w / std::max(1.0, aw),
-                             artR.h / std::max(1.0, ah));
-        cairo_translate(cr, artR.x + (artR.w - aw * sc) * 0.5,
-                        artR.y + (artR.h - ah * sc) * 0.5);
-        cairo_scale(cr, sc, sc);
-        cairo_set_source_surface(cr, artEntry->art, 0, 0);
-        cairo_paint(cr);
+      p.fillRoundedRect(artR, ltk::CornerRadii(ap.rounding.verysmall),
+                        blended.colLayer1.withAlpha(0.5));
+      if (artEntry && artEntry->art.valid()) {
+        p.drawImage(artEntry->art, artR, ltk::ImageFit::Cover,
+                    ltk::CornerRadii(ap.rounding.verysmall));
       } else {
-        ui::drawSymbol(cr, "music_note", 38.0, blended.colSubtext,
+        ui::drawSymbol(p, "music_note", 38.0, blended.colSubtext,
                        artR.x + artR.w * 0.5, artR.y + artR.h * 0.5, 1.0);
       }
-      cairo_restore(cr);
 
       // Right info & controls column
       double rx = artR.x + artR.w + 15.0;
       double rw = std::max(80.0, card.x + card.w - m - rx);
 
-      std::string title = cleanMusicTitle(p.trackTitle);
+      std::string title = cleanMusicTitle(pl.trackTitle);
       if (title.empty())
         title = "Untitled";
       double titleRaw =
@@ -737,16 +678,15 @@ void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
       double titleFrac = std::clamp(titleRaw, 0.0, 1.0);
       std::string prevTitle =
           (ait != vs.playerAnims.end()) ? ait->second.prevTitle : "";
-      cairo_save(cr);
-      cairo_rectangle(cr, rx - 2.0, card.y + m - 2.0, rw + 4.0, 26.0);
-      cairo_clip(cr);
+      p.save();
+      p.clipRect(Rect{rx - 2.0, card.y + m - 2.0, rw + 4.0, 26.0});
       if (titleFrac < 0.999 && !prevTitle.empty()) {
         ui::UiTextOptions ptOpts;
         ptOpts.family = ap.fontFamily.main;
         ptOpts.sizePx = ap.fontSize.large;
         ptOpts.weight = 450;
         ptOpts.alpha = 1.0 - titleFrac;
-        ui::drawUiText(cr, prevTitle, blended.colOnLayer0,
+        ui::drawUiText(p, prevTitle, blended.colOnLayer0,
                        Rect{rx - 6.0 * titleRaw, card.y + m, rw, 22.0},
                        ptOpts);
       }
@@ -757,11 +697,11 @@ void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
       topts.alpha = (titleFrac < 0.999 && !prevTitle.empty()) ? titleFrac : 1.0;
       double tdx =
           (titleFrac < 0.999 && !prevTitle.empty()) ? 6.0 * (1.0 - titleRaw) : 0.0;
-      ui::drawUiText(cr, title, blended.colOnLayer0,
+      ui::drawUiText(p, title, blended.colOnLayer0,
                      Rect{rx + tdx, card.y + m, rw, 22.0}, topts);
-      cairo_restore(cr);
+      p.restore();
 
-      std::string artist = p.trackArtist.empty() ? p.identity : p.trackArtist;
+      std::string artist = pl.trackArtist.empty() ? pl.identity : pl.trackArtist;
       double artistRaw =
           (ait != vs.playerAnims.end() && ait->second.initialized)
               ? ait->second.artistAnim.value()
@@ -769,16 +709,15 @@ void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
       double artistFrac = std::clamp(artistRaw, 0.0, 1.0);
       std::string prevArtist =
           (ait != vs.playerAnims.end()) ? ait->second.prevArtist : "";
-      cairo_save(cr);
-      cairo_rectangle(cr, rx - 2.0, card.y + m + 21.0, rw + 4.0, 21.0);
-      cairo_clip(cr);
+      p.save();
+      p.clipRect(Rect{rx - 2.0, card.y + m + 21.0, rw + 4.0, 21.0});
       if (artistFrac < 0.999 && !prevArtist.empty()) {
         ui::UiTextOptions paOpts;
         paOpts.family = ap.fontFamily.main;
         paOpts.sizePx = ap.fontSize.smaller;
         paOpts.weight = 400;
         paOpts.alpha = 1.0 - artistFrac;
-        ui::drawUiText(cr, prevArtist, blended.colSubtext,
+        ui::drawUiText(p, prevArtist, blended.colSubtext,
                        Rect{rx - 6.0 * artistRaw, card.y + m + 23.0, rw, 17.0},
                        paOpts);
       }
@@ -791,22 +730,22 @@ void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
       double adx = (artistFrac < 0.999 && !prevArtist.empty())
                        ? 6.0 * (1.0 - artistRaw)
                        : 0.0;
-      ui::drawUiText(cr, artist, blended.colSubtext,
+      ui::drawUiText(p, artist, blended.colSubtext,
                      Rect{rx + adx, card.y + m + 23.0, rw, 17.0}, aopts);
-      cairo_restore(cr);
+      p.restore();
 
       // Interpolated playback position
-      double posSec = p.positionSec;
-      if (vs.draggingSeek && vs.dragPlayer == p.dbusName && p.lengthSec > 0.0) {
-        posSec = vs.dragSeekFrac * p.lengthSec;
-      } else if (p.isPlaying && ait != vs.playerAnims.end() &&
+      double posSec = pl.positionSec;
+      if (vs.draggingSeek && vs.dragPlayer == pl.dbusName && pl.lengthSec > 0.0) {
+        posSec = vs.dragSeekFrac * pl.lengthSec;
+      } else if (pl.isPlaying && ait != vs.playerAnims.end() &&
                  ait->second.lastPosSyncMs > 0 && nowMs > ait->second.lastPosSyncMs) {
         double dt = static_cast<double>(nowMs - ait->second.lastPosSyncMs) / 1000.0;
-        posSec = std::min(p.lengthSec > 0.0 ? p.lengthSec : 1e9,
+        posSec = std::min(pl.lengthSec > 0.0 ? pl.lengthSec : 1e9,
                           ait->second.lastPosSec + dt);
       }
       double progress =
-          (p.lengthSec > 0.01) ? std::clamp(posSec / p.lengthSec, 0.0, 1.0) : 0.0;
+          (pl.lengthSec > 0.01) ? std::clamp(posSec / pl.lengthSec, 0.0, 1.0) : 0.0;
 
       double sliderRowH = 26.0;
       double sliderRowY = card.y + card.h - m - sliderRowH;
@@ -814,12 +753,12 @@ void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
       // Time label
       std::string timeStr =
           formatDurationMmSs(static_cast<int>(std::floor(posSec))) + " / " +
-          formatDurationMmSs(static_cast<int>(std::floor(std::max(0.0, p.lengthSec))));
+          formatDurationMmSs(static_cast<int>(std::floor(std::max(0.0, pl.lengthSec))));
       ui::UiTextOptions tmOpts;
       tmOpts.family = ap.fontFamily.main;
       tmOpts.sizePx = ap.fontSize.small;
       tmOpts.weight = 400;
-      ui::drawUiText(cr, timeStr, blended.colSubtext,
+      ui::drawUiText(p, timeStr, blended.colSubtext,
                      Rect{rx, sliderRowY - 24.0, rw - 52.0, 19.0}, tmOpts);
 
       // Play/Pause morphing button (44x44: circle r=22 paused <-> squircle r=17 playing)
@@ -847,64 +786,61 @@ void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
       Color ppBg = Color::mix(playingBg, pausedBg, playMorph);
       Color ppFg = Color::mix(blended.colOnPrimary,
                               blended.colOnSecondaryContainer, playMorph);
-      lui::drawRoundedRect(cr, playDraw.x, playDraw.y, playDraw.w, playDraw.h,
-                           playR, ppBg);
-      ui::drawSymbol(cr, p.isPlaying ? "pause" : "play_arrow",
+      p.fillRoundedRect(playDraw, ltk::CornerRadii(playR), ppBg);
+      ui::drawSymbol(p, pl.isPlaying ? "pause" : "play_arrow",
                      ap.fontSize.huge, ppFg, playHit.x + 22.0,
                      playHit.y + 22.0, 1.0);
-      vs.hits.push_back({MediaHitKind::PlayPause, playHit, p.dbusName,
-                         p.lengthSec, playAid});
+      vs.hits.push_back({MediaHitKind::PlayPause, playHit, pl.dbusName,
+                         pl.lengthSec, playAid});
 
       // Bottom row: skip_previous | wavy seek slider | skip_next
       int prevAid = animIdFor(i, 2);
       int nextAid = animIdFor(i, 3);
       Rect prevR{rx, sliderRowY + 1.0, 24.0, 24.0};
       Rect nextR{rx + rw - 24.0, sliderRowY + 1.0, 24.0, 24.0};
-      ui::drawRippleButton(cr, prevR, 12.0, Color{0, 0, 0, 0},
+      ui::drawRippleButton(p, prevR, 12.0, Color{0, 0, 0, 0},
                            blended.colSecondaryContainerHover,
                            blended.colSecondaryContainerActive,
                            vs.hoverAnims.hover(prevAid),
                            vs.hoverAnims.press(prevAid));
-      ui::drawRippleButton(cr, nextR, 12.0, Color{0, 0, 0, 0},
+      ui::drawRippleButton(p, nextR, 12.0, Color{0, 0, 0, 0},
                            blended.colSecondaryContainerHover,
                            blended.colSecondaryContainerActive,
                            vs.hoverAnims.hover(nextAid),
                            vs.hoverAnims.press(nextAid));
-      ui::drawSymbol(cr, "skip_previous", ap.fontSize.huge,
+      ui::drawSymbol(p, "skip_previous", ap.fontSize.huge,
                      blended.colOnSecondaryContainer, prevR.x + 12.0,
                      prevR.y + 12.0, 1.0);
-      ui::drawSymbol(cr, "skip_next", ap.fontSize.huge,
+      ui::drawSymbol(p, "skip_next", ap.fontSize.huge,
                      blended.colOnSecondaryContainer, nextR.x + 12.0,
                      nextR.y + 12.0, 1.0);
-      vs.hits.push_back({MediaHitKind::Prev, prevR, p.dbusName, p.lengthSec,
+      vs.hits.push_back({MediaHitKind::Prev, prevR, pl.dbusName, pl.lengthSec,
                          prevAid});
-      vs.hits.push_back({MediaHitKind::Next, nextR, p.dbusName, p.lengthSec,
+      vs.hits.push_back({MediaHitKind::Next, nextR, pl.dbusName, pl.lengthSec,
                          nextAid});
 
       Rect seekR{prevR.x + prevR.w + 8.0, sliderRowY,
                  std::max(30.0, nextR.x - (prevR.x + prevR.w) - 16.0),
                  sliderRowH};
-      bool useWavy = p.canSeek || p.isPlaying;
-      drawWavySeekSlider(cr, seekR, progress, vs.wavePhase, useWavy,
+      bool useWavy = pl.canSeek || pl.isPlaying;
+      drawWavySeekSlider(p, seekR, progress, vs.wavePhase, useWavy,
                          blended.colPrimary, blended.colSecondaryContainer,
                          ap.m3.m3onSecondaryContainer, ap.m3.m3onPrimary,
-                         vs.draggingSeek && vs.dragPlayer == p.dbusName);
-      if (p.canSeek && p.lengthSec > 0.1) {
-        vs.hits.push_back({MediaHitKind::SeekSlider, seekR, p.dbusName,
-                           p.lengthSec, animIdFor(i, 4)});
+                         vs.draggingSeek && vs.dragPlayer == pl.dbusName);
+      if (pl.canSeek && pl.lengthSec > 0.1) {
+        vs.hits.push_back({MediaHitKind::SeekSlider, seekR, pl.dbusName,
+                           pl.lengthSec, animIdFor(i, 4)});
       }
 
-      cairo_restore(cr);
+      p.restore();
 
       curY += kWidgetH - kElevationMargin;
     }
   }
 
-  if (open < 0.999) {
-    cairo_pop_group_to_source(cr);
-    cairo_paint_with_alpha(cr, open);
-  }
-  cairo_restore(cr);
+  if (open < 0.999)
+    p.endLayer(open);
+  p.restore();
 }
 
 MediaHitZone hitTestMediaControls(const MediaControlsViewState &vs, double x,
@@ -916,32 +852,59 @@ MediaHitZone hitTestMediaControls(const MediaControlsViewState &vs, double x,
   return {};
 }
 
-MediaControls::MediaControls(WaylandApp &wl, BarServices &svc)
-    : wl_(wl), svc_(svc), surface_(wl) {
-  surface_.onRender = [this](cairo_t *cr, int w, int h) { render(cr, w, h); };
+MediaControls::MediaControls(ltk::wayland::AppLoop &wl, BarServices &svc)
+    : wl_(wl), svc_(svc), surface_(wl), host_(wl, surface_, svc.cfg.theme()) {
+  host_.setBuild([this](ltk::UiContext &ui) {
+    ui.canvas(
+        ltk::SizeSpec::Fill(), ltk::SizeSpec::Fill(),
+        [this](ltk::Painter &p, ltk::Rect r) {
+          render(p, static_cast<int>(std::round(r.w)),
+                 static_cast<int>(std::round(r.h)));
+        },
+        "media_canvas");
+  });
+  auto hostPaint = surface_.onPaint;
+  surface_.onPaint = [this, hostPaint = std::move(hostPaint)](
+                         const ltk::wayland::PixelBufferView &buf) {
+    if (hostPaint)
+      hostPaint(buf);
+    if (pointerInside_)
+      wl_.setCursor(desiredCursor_);
+  };
   surface_.onConfigured = [this](int, int) {
     if (open_) {
-      wl_.addDismissableSurface(surface_.surface(), [this]() { close(); });
+      wl_.addDismissableSurface(surface_.wlSurface(), [this]() { close(); });
     }
-    surface_.requestFrame();
+    host_.requestRedraw();
   };
-  surface_.onPointerMotion = [this](double x, double y) { handleMotion(x, y); };
-  surface_.onPointerLeave = [this]() { handleLeave(); };
-  surface_.onPointerButton = [this](uint32_t btn, bool pressed, double x,
-                                    double y, uint32_t) {
-    handleButton(btn, pressed, x, y);
+  surface_.onPointerEnter = [this](double x, double y) {
+    pointerInside_ = true;
+    handleMotion(x, y);
   };
-  surface_.onKey = [this](uint32_t sym, uint32_t mods,
-                          const std::string &utf8) {
-    handleKey(sym, mods, utf8);
+  host_.onBeforePointerMotion = [this](double x, double y) {
+    pointerInside_ = true;
+    handleMotion(x, y);
+    return true;
+  };
+  host_.onBeforePointerLeave = [this]() { handleLeave(); };
+  host_.onBeforePointerButton =
+      [this](const ltk::wayland::PointerButtonEvent &ev) {
+        handleButton(ev.button, ev.pressed, ev.x, ev.y);
+        return true;
+      };
+  host_.onBeforeKey = [this](const ltk::wayland::KeyEvent &ev) {
+    if (!ev.pressed)
+      return true;
+    handleKey(ev.keysym, ev.mods, ev.utf8);
+    return true;
   };
 }
 
 MediaControls::~MediaControls() {
   *alive_ = false;
   svc_.spectrum.stop();
-  if (surface_.surface())
-    wl_.removeDismissableSurface(surface_.surface());
+  if (surface_.wlSurface())
+    wl_.removeDismissableSurface(surface_.wlSurface());
   surface_.destroy();
 }
 
@@ -1069,7 +1032,7 @@ void MediaControls::updateSurfaceGeometry() {
   if (h != lastHeight_) {
     lastHeight_ = h;
     surface_.setSize(kWidgetW, h);
-    surface_.commitState();
+    surface_.commit();
   }
 }
 
@@ -1083,6 +1046,8 @@ void MediaControls::open(double anchorCenterX) {
 
   open_ = true;
   anchorCenterX_ = anchorCenterX;
+  pointerInside_ = false;
+  desiredCursor_ = ltk::wayland::CursorKind::Default;
   svc_.state.mediaControlsOpen = true;
   svc_.mpris.setFastPoll(true);
   svc_.mpris.refresh();
@@ -1102,13 +1067,21 @@ void MediaControls::open(double anchorCenterX) {
   int32_t h = computeSurfaceHeight(svc_);
   lastHeight_ = h;
 
-  uint32_t anchor = (cfg.bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
-                                : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) |
-                    ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
-  surface_.create(output_->output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, anchor,
-                  kWidgetW, h, "quickshell:mediaControls",
-                  ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND, -1,
-                  top, 0, bottom, marginLeft);
+  ltk::wayland::LayerSurfaceConfig lcfg;
+  lcfg.output = output_->output;
+  lcfg.layer = ltk::wayland::Layer::Overlay;
+  lcfg.anchor = (cfg.bottom ? ltk::wayland::Anchor::Bottom
+                            : ltk::wayland::Anchor::Top) |
+                ltk::wayland::Anchor::Left;
+  lcfg.width = kWidgetW;
+  lcfg.height = h;
+  lcfg.ns = "quickshell:mediaControls";
+  lcfg.keyboard = ltk::wayland::KeyboardInteractivity::OnDemand;
+  lcfg.exclusiveZone = -1;
+  lcfg.marginTop = top;
+  lcfg.marginBottom = bottom;
+  lcfg.marginLeft = marginLeft;
+  surface_.create(lcfg);
 
   // Keep alpha at 1.0 so Hyprland ignore_alpha=0.79 blur never flashes; slide 8px out from bar with M3E spring.
   openAnim_.animateFromTo(0.0, 1.0, motion::spatialFast(), steadyNowMs());
@@ -1135,13 +1108,13 @@ void MediaControls::applyConfig() {
           : (output_->width / 2 - 90 - kWidgetW);
   marginLeft = std::clamp(marginLeft, 10,
                           std::max(10, output_->width - kWidgetW - 10));
-  uint32_t anchor = (cfg.bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
-                                : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) |
-                    ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
+  ltk::wayland::Anchor anchor = (cfg.bottom ? ltk::wayland::Anchor::Bottom
+                                            : ltk::wayland::Anchor::Top) |
+                                ltk::wayland::Anchor::Left;
   surface_.setAnchor(anchor);
   surface_.setExclusiveZone(-1);
   surface_.setMargins(top, 0, bottom, marginLeft);
-  surface_.commitState();
+  surface_.commit();
   requestRedraw();
 }
 
@@ -1149,14 +1122,17 @@ void MediaControls::close() {
   if (!open_)
     return;
   open_ = false;
+  pointerInside_ = false;
+  desiredCursor_ = ltk::wayland::CursorKind::Default;
+  wl_.setCursor(ltk::wayland::CursorKind::Default);
   svc_.state.mediaControlsOpen = false;
   svc_.mpris.setFastPoll(false);
   svc_.spectrum.stop();
   vs_.draggingSeek = false;
   vs_.hoverAnims.clear();
   openAnim_.animateTo(0.0, motion::effectsDefault(), steadyNowMs());
-  if (surface_.surface())
-    wl_.removeDismissableSurface(surface_.surface());
+  if (surface_.wlSurface())
+    wl_.removeDismissableSurface(surface_.wlSurface());
   surface_.destroy();
   if (onStateChanged)
     onStateChanged();
@@ -1282,21 +1258,23 @@ void MediaControls::tick(uint64_t nowMs) {
 }
 
 uint64_t MediaControls::nextWakeupMs(uint64_t) const {
-  if (!open_ || !surface_.isCreated())
+  if (!open_ || !surface_.isCreated() || !surface_.isConfigured())
     return std::numeric_limits<uint64_t>::max();
+  uint64_t activeWake =
+      surface_.isFramePending() ? std::numeric_limits<uint64_t>::max() : 0;
   if (openAnim_.running() || vs_.hoverAnims.running())
-    return surface_.isFramePending() ? 50 : 0;
+    return activeWake;
   for (const auto &p : svc_.mpris.players()) {
     if (p.isPlaying)
-      return surface_.isFramePending() ? 50 : 0;
+      return activeWake;
   }
   for (const auto &[k, pa] : vs_.playerAnims) {
     if (pa.playMorph.running() || pa.titleAnim.running() ||
         pa.artistAnim.running())
-      return surface_.isFramePending() ? 50 : 0;
+      return activeWake;
     for (double v : pa.displayBands) {
       if (v > 0.002)
-        return surface_.isFramePending() ? 50 : 0;
+        return activeWake;
     }
   }
   return std::numeric_limits<uint64_t>::max();
@@ -1304,7 +1282,7 @@ uint64_t MediaControls::nextWakeupMs(uint64_t) const {
 
 void MediaControls::requestRedraw() {
   if (surface_.isCreated())
-    surface_.requestFrame();
+    host_.requestRedraw();
 }
 
 void MediaControls::preloadArtForPlayers() {
@@ -1312,8 +1290,8 @@ void MediaControls::preloadArtForPlayers() {
     ensureArtLoaded(p);
 }
 
-void MediaControls::render(cairo_t *cr, int w, int h) {
-  renderMediaControls(cr, svc_, w, h, vs_, steadyNowMs());
+void MediaControls::render(ltk::Painter &p, int w, int h) {
+  renderMediaControls(p, svc_, w, h, vs_, steadyNowMs());
 }
 
 void MediaControls::handleMotion(double x, double y) {
@@ -1336,14 +1314,18 @@ void MediaControls::handleMotion(double x, double y) {
                     hit.kind == MediaHitKind::Prev ||
                     hit.kind == MediaHitKind::Next ||
                     hit.kind == MediaHitKind::SeekSlider);
-  wl_.setCursor(clickable ? CursorKind::Pointer : CursorKind::Default);
+  desiredCursor_ = clickable ? ltk::wayland::CursorKind::Pointer
+                             : ltk::wayland::CursorKind::Default;
+  wl_.setCursor(desiredCursor_);
   if (vs_.hoverAnims.hoveredId() != prevHover)
     requestRedraw();
 }
 
 void MediaControls::handleLeave() {
+  pointerInside_ = false;
   vs_.hoverAnims.onPointerLeave(steadyNowMs());
-  wl_.setCursor(CursorKind::Default);
+  desiredCursor_ = ltk::wayland::CursorKind::Default;
+  wl_.setCursor(desiredCursor_);
   requestRedraw();
 }
 

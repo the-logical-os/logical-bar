@@ -1,8 +1,5 @@
 #include "services/IconTheme.hpp"
 
-#include <gdk-pixbuf/gdk-pixbuf.h>
-#include <librsvg/rsvg.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -18,11 +15,7 @@ IconTheme::IconTheme() = default;
 IconTheme::~IconTheme() { clearCaches(); }
 
 void IconTheme::clearCaches() {
-  for (auto &[k, s] : surfaceCache_) {
-    if (s)
-      cairo_surface_destroy(s);
-  }
-  surfaceCache_.clear();
+  imageCache_.clear();
   pathCache_.clear();
 }
 
@@ -47,7 +40,6 @@ void IconTheme::init() {
       homeDir() + "/.local/share/flatpak/exports/share/icons",
   };
 
-  // Detect active GTK icon theme if set
   std::vector<std::string> themes;
   {
     std::ifstream f(configDir() + "/gtk-3.0/settings.ini");
@@ -74,14 +66,14 @@ void IconTheme::init() {
 
   std::set<std::string> seenDirs;
   const std::vector<std::string> subdirs = {
-      "scalable/apps",  "scalable/status", "scalable/actions",
-      "scalable/places","scalable/devices","scalable/categories",
-      "symbolic/apps",  "symbolic/status", "256x256/apps",
-      "128x128/apps",   "64x64/apps",      "48x48/apps",
-      "32x32/apps",     "24x24/apps",      "22x22/status",
-      "24x24/status",   "32x32/status",    "48x48/status",
-      "apps/scalable",  "status/symbolic", "apps/48",
-      "apps/64",        "apps/128",        "status/24",
+      "scalable/apps",      "scalable/status",  "scalable/actions",
+      "scalable/places",    "scalable/devices", "scalable/categories",
+      "symbolic/apps",      "symbolic/status",  "256x256/apps",
+      "128x128/apps",       "64x64/apps",       "48x48/apps",
+      "32x32/apps",         "24x24/apps",       "22x22/status",
+      "24x24/status",       "32x32/status",     "48x48/status",
+      "apps/scalable",      "status/symbolic",  "apps/48",
+      "apps/64",            "apps/128",         "status/24",
       "status/32",
   };
   for (const auto &theme : themes) {
@@ -98,7 +90,6 @@ void IconTheme::init() {
       }
     }
   }
-  // Pixmaps & flat base dirs
   for (const auto &base : {"/usr/share/pixmaps", "/usr/local/share/pixmaps"}) {
     std::error_code ec;
     if (fs::is_directory(base, ec))
@@ -152,193 +143,121 @@ bool IconTheme::iconExists(const std::string &nameOrPath) {
   return !resolveIconPath(nameOrPath).empty();
 }
 
-cairo_surface_t *IconTheme::loadRawSurface(const std::string &filePath,
-                                           int targetSize) {
+ltk::Image IconTheme::loadRawImage(const std::string &filePath,
+                                   int targetSize) {
   if (filePath.empty() || targetSize <= 0)
-    return nullptr;
-  std::string ext = toLowerCopy(fs::path(filePath).extension().string());
-
-  if (ext == ".svg") {
-    GError *err = nullptr;
-    RsvgHandle *handle = rsvg_handle_new_from_file(filePath.c_str(), &err);
-    if (err) {
-      g_error_free(err);
-      if (handle)
-        g_object_unref(handle);
-      return nullptr;
-    }
-    if (!handle)
-      return nullptr;
-    cairo_surface_t *surf =
-        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, targetSize, targetSize);
-    if (!surf || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
-      if (surf)
-        cairo_surface_destroy(surf);
-      g_object_unref(handle);
-      return nullptr;
-    }
-    cairo_t *cr = cairo_create(surf);
-    RsvgRectangle vp{0.0, 0.0, static_cast<double>(targetSize),
-                     static_cast<double>(targetSize)};
-    GError *renderErr = nullptr;
-    bool ok = rsvg_handle_render_document(handle, cr, &vp, &renderErr) != FALSE;
-    if (renderErr)
-      g_error_free(renderErr);
-    cairo_destroy(cr);
-    g_object_unref(handle);
-    if (!ok) {
-      cairo_surface_destroy(surf);
-      return nullptr;
-    }
-    return surf;
-  }
-
-  GError *err = nullptr;
-  GdkPixbuf *pb = gdk_pixbuf_new_from_file_at_scale(
-      filePath.c_str(), targetSize, targetSize, TRUE, &err);
-  if (err) {
-    g_error_free(err);
-    if (pb)
-      g_object_unref(pb);
-    return nullptr;
-  }
-  if (!pb)
-    return nullptr;
-
-  int pw = gdk_pixbuf_get_width(pb);
-  int ph = gdk_pixbuf_get_height(pb);
-  int nc = gdk_pixbuf_get_n_channels(pb);
-  int rs = gdk_pixbuf_get_rowstride(pb);
-  const guchar *src = gdk_pixbuf_get_pixels(pb);
-  if (pw <= 0 || ph <= 0 || nc < 3 || !src) {
-    g_object_unref(pb);
-    return nullptr;
-  }
-
-  cairo_surface_t *surf =
-      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, targetSize, targetSize);
-  if (!surf || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
-    if (surf)
-      cairo_surface_destroy(surf);
-    g_object_unref(pb);
-    return nullptr;
-  }
-  unsigned char *dstBase = cairo_image_surface_get_data(surf);
-  int dstStride = cairo_image_surface_get_stride(surf);
-  int ox = (targetSize - pw) / 2;
-  int oy = (targetSize - ph) / 2;
-
-  for (int y = 0; y < ph; ++y) {
-    int dy = y + oy;
-    if (dy < 0 || dy >= targetSize)
-      continue;
-    const guchar *sr = src + y * rs;
-    uint32_t *dr = reinterpret_cast<uint32_t *>(dstBase + dy * dstStride);
-    for (int x = 0; x < pw; ++x) {
-      int dx = x + ox;
-      if (dx < 0 || dx >= targetSize)
-        continue;
-      uint8_t r = sr[x * nc + 0];
-      uint8_t g = sr[x * nc + 1];
-      uint8_t b = sr[x * nc + 2];
-      uint8_t a = (nc >= 4) ? sr[x * nc + 3] : 255;
-      uint32_t pr = (static_cast<uint32_t>(r) * a + 127) / 255;
-      uint32_t pg = (static_cast<uint32_t>(g) * a + 127) / 255;
-      uint32_t pbv = (static_cast<uint32_t>(b) * a + 127) / 255;
-      dr[dx] = (static_cast<uint32_t>(a) << 24) | (pr << 16) | (pg << 8) | pbv;
-    }
-  }
-  cairo_surface_mark_dirty(surf);
-  g_object_unref(pb);
-  return surf;
+    return {};
+  ltk::Image raw = ltk::Image::fromFile(filePath, targetSize, targetSize);
+  if (!raw.valid())
+    return {};
+  if (raw.width() == targetSize && raw.height() == targetSize)
+    return raw;
+  ltk::Painter p = ltk::Painter::createOffscreen(targetSize, targetSize, 1.0);
+  if (!p.valid())
+    return raw;
+  p.clear();
+  p.drawImage(raw, {0.0, 0.0, static_cast<double>(targetSize),
+                    static_cast<double>(targetSize)},
+              ltk::ImageFit::Contain);
+  return p.snapshotImage();
 }
 
-cairo_surface_t *IconTheme::getIconSurface(const std::string &nameOrPath,
-                                           int pixelSize) {
+ltk::Image IconTheme::getIcon(const std::string &nameOrPath, int pixelSize) {
   std::string key = "raw:" + nameOrPath + ":" + std::to_string(pixelSize);
-  auto it = surfaceCache_.find(key);
-  if (it != surfaceCache_.end())
+  if (auto it = imageCache_.find(key); it != imageCache_.end())
     return it->second;
   std::string path = resolveIconPath(nameOrPath);
-  cairo_surface_t *surf = path.empty() ? nullptr : loadRawSurface(path, pixelSize);
-  surfaceCache_[key] = surf;
-  return surf;
+  ltk::Image img = path.empty() ? ltk::Image{} : loadRawImage(path, pixelSize);
+  imageCache_[key] = img;
+  return img;
 }
 
-cairo_surface_t *IconTheme::getTintedSymbolicAsset(const std::string &name,
-                                                   int pixelSize,
-                                                   const Color &color) {
+ltk::Image IconTheme::getTintedSymbolicAsset(const std::string &name,
+                                             int pixelSize,
+                                             const Color &color) {
   char colorBuf[16];
-  std::snprintf(colorBuf, sizeof(colorBuf), "%02x%02x%02x%02x",
-                std::clamp(static_cast<int>(std::round(color.r * 255.0)), 0, 255),
-                std::clamp(static_cast<int>(std::round(color.g * 255.0)), 0, 255),
-                std::clamp(static_cast<int>(std::round(color.b * 255.0)), 0, 255),
-                std::clamp(static_cast<int>(std::round(color.a * 255.0)), 0, 255));
-  std::string key = "sym|" + name + "|" + std::to_string(pixelSize) + "|" +
-                    colorBuf;
-  auto it = surfaceCache_.find(key);
-  if (it != surfaceCache_.end())
+  std::snprintf(
+      colorBuf, sizeof(colorBuf), "%02x%02x%02x%02x",
+      std::clamp(static_cast<int>(std::round(color.r * 255.0)), 0, 255),
+      std::clamp(static_cast<int>(std::round(color.g * 255.0)), 0, 255),
+      std::clamp(static_cast<int>(std::round(color.b * 255.0)), 0, 255),
+      std::clamp(static_cast<int>(std::round(color.a * 255.0)), 0, 255));
+  std::string key =
+      "sym|" + name + "|" + std::to_string(pixelSize) + "|" + colorBuf;
+  if (auto it = imageCache_.find(key); it != imageCache_.end())
     return it->second;
 
   std::string path = resolveSymbolicAsset(name);
   if (path.empty())
     path = resolveIconPath(name);
   if (path.empty()) {
-    surfaceCache_[key] = nullptr;
-    return nullptr;
+    imageCache_[key] = {};
+    return {};
   }
 
-  cairo_surface_t *raw = loadRawSurface(path, pixelSize);
-  if (!raw) {
-    surfaceCache_[key] = nullptr;
-    return nullptr;
+  ltk::Image raw = loadRawImage(path, pixelSize);
+  if (!raw.valid()) {
+    imageCache_[key] = {};
+    return {};
   }
-  cairo_surface_t *tinted =
-      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pixelSize, pixelSize);
-  cairo_t *cr = cairo_create(tinted);
-  lui::setColor(cr, color);
-  cairo_mask_surface(cr, raw, 0, 0);
-  cairo_destroy(cr);
-  cairo_surface_destroy(raw);
-  surfaceCache_[key] = tinted;
+  std::vector<uint8_t> bytes;
+  int w = 0, h = 0, stride = 0;
+  if (!raw.copyArgb32Premul(bytes, w, h, stride) || w <= 0 || h <= 0) {
+    imageCache_[key] = {};
+    return {};
+  }
+  for (int y = 0; y < h; ++y) {
+    auto *row = reinterpret_cast<uint32_t *>(bytes.data() + y * stride);
+    for (int x = 0; x < w; ++x) {
+      uint32_t srcA = (row[x] >> 24) & 0xFFu;
+      if (srcA == 0) {
+        row[x] = 0;
+        continue;
+      }
+      double fa = (static_cast<double>(srcA) / 255.0) * Color::clamp01(color.a);
+      uint32_t oa =
+          static_cast<uint32_t>(std::clamp(std::round(fa * 255.0), 0.0, 255.0));
+      uint32_t pr = static_cast<uint32_t>(
+          std::clamp(std::round(color.r * fa * 255.0), 0.0, 255.0));
+      uint32_t pg = static_cast<uint32_t>(
+          std::clamp(std::round(color.g * fa * 255.0), 0.0, 255.0));
+      uint32_t pb = static_cast<uint32_t>(
+          std::clamp(std::round(color.b * fa * 255.0), 0.0, 255.0));
+      row[x] = (oa << 24) | (pr << 16) | (pg << 8) | pb;
+    }
+  }
+  ltk::Image tinted = ltk::Image::fromArgb32Premul(bytes.data(), w, h, stride);
+  imageCache_[key] = tinted;
   return tinted;
 }
 
-cairo_surface_t *IconTheme::makeDesaturatedOverlay(cairo_surface_t *src,
-                                                   int size, double desat,
-                                                   const Color &overlay,
-                                                   double overlayAlpha,
-                                                   bool multiplyBlend) {
-  cairo_surface_t *out =
-      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
-  cairo_t *cr = cairo_create(out);
-  cairo_set_source_surface(cr, src, 0, 0);
-  cairo_paint(cr);
-  cairo_destroy(cr);
-  cairo_surface_flush(out);
-
-  unsigned char *data = cairo_image_surface_get_data(out);
-  int stride = cairo_image_surface_get_stride(out);
-  for (int y = 0; y < size; ++y) {
-    uint32_t *row = reinterpret_cast<uint32_t *>(data + y * stride);
-    for (int x = 0; x < size; ++x) {
+ltk::Image IconTheme::makeDesaturatedOverlay(const ltk::Image &src, int size,
+                                             double desat, const Color &overlay,
+                                             double overlayAlpha,
+                                             bool multiplyBlend) {
+  if (!src.valid() || size <= 0)
+    return {};
+  std::vector<uint8_t> bytes;
+  int w = 0, h = 0, stride = 0;
+  if (!src.copyArgb32Premul(bytes, w, h, stride) || w <= 0 || h <= 0)
+    return {};
+  for (int y = 0; y < h; ++y) {
+    auto *row = reinterpret_cast<uint32_t *>(bytes.data() + y * stride);
+    for (int x = 0; x < w; ++x) {
       uint32_t px = row[x];
-      uint32_t a = (px >> 24) & 0xFF;
+      uint32_t a = (px >> 24) & 0xFFu;
       if (a == 0)
         continue;
       double invA = 255.0 / static_cast<double>(a);
-      double r = ((px >> 16) & 0xFF) * invA / 255.0;
-      double g = ((px >> 8) & 0xFF) * invA / 255.0;
-      double b = (px & 0xFF) * invA / 255.0;
+      double r = ((px >> 16) & 0xFFu) * invA / 255.0;
+      double g = ((px >> 8) & 0xFFu) * invA / 255.0;
+      double b = (px & 0xFFu) * invA / 255.0;
 
-      // Desaturate
       double lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
       r = r * (1.0 - desat) + lum * desat;
       g = g * (1.0 - desat) + lum * desat;
       b = b * (1.0 - desat) + lum * desat;
 
-      // Blend overlay (colorization). Workspaces use luminance-preserving
-      // multiply so dark icon strokes remain dark instead of washing out.
       if (multiplyBlend) {
         double tr = r * overlay.r;
         double tg = g * overlay.g;
@@ -353,19 +272,21 @@ cairo_surface_t *IconTheme::makeDesaturatedOverlay(cairo_surface_t *src,
       }
 
       double fa = static_cast<double>(a) / 255.0;
-      uint32_t pr = static_cast<uint32_t>(std::clamp(r * fa * 255.0, 0.0, 255.0));
-      uint32_t pg = static_cast<uint32_t>(std::clamp(g * fa * 255.0, 0.0, 255.0));
-      uint32_t pb = static_cast<uint32_t>(std::clamp(b * fa * 255.0, 0.0, 255.0));
+      uint32_t pr =
+          static_cast<uint32_t>(std::clamp(r * fa * 255.0, 0.0, 255.0));
+      uint32_t pg =
+          static_cast<uint32_t>(std::clamp(g * fa * 255.0, 0.0, 255.0));
+      uint32_t pb =
+          static_cast<uint32_t>(std::clamp(b * fa * 255.0, 0.0, 255.0));
       row[x] = (a << 24) | (pr << 16) | (pg << 8) | pb;
     }
   }
-  cairo_surface_mark_dirty(out);
-  return out;
+  return ltk::Image::fromArgb32Premul(bytes.data(), w, h, stride);
 }
 
-cairo_surface_t *IconTheme::getWorkspaceIconSurface(
-    const std::string &nameOrPath, int pixelSize, const Color &tintColor,
-    double colorization) {
+ltk::Image IconTheme::getWorkspaceIcon(const std::string &nameOrPath,
+                                       int pixelSize, const Color &tintColor,
+                                       double colorization) {
   char colorBuf[16];
   std::snprintf(
       colorBuf, sizeof(colorBuf), "%02x%02x%02x",
@@ -375,38 +296,40 @@ cairo_surface_t *IconTheme::getWorkspaceIconSurface(
   std::string key = "ws|" + nameOrPath + "|" + std::to_string(pixelSize) + "|" +
                     colorBuf + "|" +
                     std::to_string(static_cast<int>(colorization * 100));
-  auto it = surfaceCache_.find(key);
-  if (it != surfaceCache_.end())
+  if (auto it = imageCache_.find(key); it != imageCache_.end())
     return it->second;
 
-  cairo_surface_t *raw = getIconSurface(nameOrPath, pixelSize);
-  if (!raw) {
-    surfaceCache_[key] = nullptr;
-    return nullptr;
+  ltk::Image raw = getIcon(nameOrPath, pixelSize);
+  if (!raw.valid()) {
+    imageCache_[key] = {};
+    return {};
   }
-  cairo_surface_t *tinted =
+  ltk::Image tinted =
       makeDesaturatedOverlay(raw, pixelSize, 1.0, tintColor, colorization, true);
+  if (!tinted.valid()) {
+    imageCache_[key] = {};
+    return {};
+  }
 
   // Circular clip matching iconMask in Workspaces.qml
-  cairo_surface_t *out =
-      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pixelSize, pixelSize);
-  cairo_t *cr = cairo_create(out);
-  cairo_arc(cr, pixelSize * 0.5, pixelSize * 0.5, pixelSize * 0.5, 0.0,
-            2.0 * 3.14159265359);
-  cairo_clip(cr);
-  cairo_set_source_surface(cr, tinted, 0, 0);
-  cairo_paint(cr);
-  cairo_destroy(cr);
-  cairo_surface_destroy(tinted);
-
-  surfaceCache_[key] = out;
+  ltk::Painter p = ltk::Painter::createOffscreen(pixelSize, pixelSize, 1.0);
+  if (!p.valid()) {
+    imageCache_[key] = tinted;
+    return tinted;
+  }
+  p.clear();
+  Rect r{0.0, 0.0, static_cast<double>(pixelSize),
+         static_cast<double>(pixelSize)};
+  p.clipRoundedRect(r, CornerRadii::pill());
+  p.drawImage(tinted, r, ltk::ImageFit::Fill);
+  ltk::Image out = p.snapshotImage();
+  imageCache_[key] = out;
   return out;
 }
 
-cairo_surface_t *IconTheme::getTrayIconSurface(const std::string &nameOrPath,
-                                               int pixelSize, bool monochrome,
-                                               const Color &overlayColor,
-                                               const std::string &extraDir) {
+ltk::Image IconTheme::getTrayIcon(const std::string &nameOrPath, int pixelSize,
+                                  bool monochrome, const Color &overlayColor,
+                                  const std::string &extraDir) {
   auto resolveWithExtra = [&]() -> std::string {
     if (!extraDir.empty()) {
       std::error_code ec;
@@ -422,14 +345,13 @@ cairo_surface_t *IconTheme::getTrayIconSurface(const std::string &nameOrPath,
   if (!monochrome) {
     std::string key = "raw:" + extraDir + ":" + nameOrPath + ":" +
                       std::to_string(pixelSize);
-    auto it = surfaceCache_.find(key);
-    if (it != surfaceCache_.end())
+    if (auto it = imageCache_.find(key); it != imageCache_.end())
       return it->second;
     std::string path = resolveWithExtra();
-    cairo_surface_t *surf =
-        path.empty() ? nullptr : loadRawSurface(path, pixelSize);
-    surfaceCache_[key] = surf;
-    return surf;
+    ltk::Image img =
+        path.empty() ? ltk::Image{} : loadRawImage(path, pixelSize);
+    imageCache_[key] = img;
+    return img;
   }
   char colorBuf[16];
   std::snprintf(colorBuf, sizeof(colorBuf), "%02x%02x%02x",
@@ -438,31 +360,26 @@ cairo_surface_t *IconTheme::getTrayIconSurface(const std::string &nameOrPath,
                 static_cast<int>(overlayColor.b * 255));
   std::string key = "tray|" + extraDir + "|" + nameOrPath + "|" +
                     std::to_string(pixelSize) + "|" + colorBuf;
-  auto it = surfaceCache_.find(key);
-  if (it != surfaceCache_.end())
+  if (auto it = imageCache_.find(key); it != imageCache_.end())
     return it->second;
 
   std::string path = resolveWithExtra();
-  cairo_surface_t *raw =
-      path.empty() ? nullptr : loadRawSurface(path, pixelSize);
-  if (!raw) {
-    surfaceCache_[key] = nullptr;
-    return nullptr;
+  ltk::Image raw = path.empty() ? ltk::Image{} : loadRawImage(path, pixelSize);
+  if (!raw.valid()) {
+    imageCache_[key] = {};
+    return {};
   }
-  cairo_surface_t *out =
-      makeDesaturatedOverlay(raw, pixelSize, 0.8, overlayColor, 0.10);
-  cairo_surface_destroy(raw);
-  surfaceCache_[key] = out;
+  ltk::Image out = raw.monochromeTinted(overlayColor, 0.8, 0.10);
+  imageCache_[key] = out;
   return out;
 }
 
-cairo_surface_t *IconTheme::getTrayFromRawSurface(cairo_surface_t *src,
-                                                  const std::string &cacheKey,
-                                                  int pixelSize,
-                                                  bool monochrome,
-                                                  const Color &overlayColor) {
-  if (!src)
-    return nullptr;
+ltk::Image IconTheme::getTrayFromImage(const ltk::Image &src,
+                                       const std::string &cacheKey,
+                                       int pixelSize, bool monochrome,
+                                       const Color &overlayColor) {
+  if (!src.valid())
+    return {};
   if (!monochrome)
     return src;
   std::string key = "trayraw|" + cacheKey + "|" + std::to_string(pixelSize) +
@@ -472,40 +389,28 @@ cairo_surface_t *IconTheme::getTrayFromRawSurface(cairo_surface_t *src,
                     std::to_string(static_cast<int>(overlayColor.g * 255)) +
                     "," +
                     std::to_string(static_cast<int>(overlayColor.b * 255));
-  auto it = surfaceCache_.find(key);
-  if (it != surfaceCache_.end())
+  if (auto it = imageCache_.find(key); it != imageCache_.end())
     return it->second;
-  // Evict stale pixmap generations for the same tray service to prevent unbounded growth.
+
   size_t lastColon = cacheKey.rfind(':');
   if (lastColon != std::string::npos) {
     std::string prefix = "trayraw|" + cacheKey.substr(0, lastColon + 1);
-    for (auto cit = surfaceCache_.begin(); cit != surfaceCache_.end();) {
-      if (cit->first.rfind(prefix, 0) == 0) {
-        if (cit->second)
-          cairo_surface_destroy(cit->second);
-        cit = surfaceCache_.erase(cit);
-      } else {
+    for (auto cit = imageCache_.begin(); cit != imageCache_.end();) {
+      if (cit->first.rfind(prefix, 0) == 0)
+        cit = imageCache_.erase(cit);
+      else
         ++cit;
-      }
     }
   }
-  cairo_surface_t *scaled =
-      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pixelSize, pixelSize);
-  cairo_t *cr = cairo_create(scaled);
-  double sw = cairo_image_surface_get_width(src);
-  double sh = cairo_image_surface_get_height(src);
-  if (sw > 0 && sh > 0) {
-    double s = std::min(pixelSize / sw, pixelSize / sh);
-    cairo_translate(cr, (pixelSize - sw * s) * 0.5, (pixelSize - sh * s) * 0.5);
-    cairo_scale(cr, s, s);
-    cairo_set_source_surface(cr, src, 0, 0);
-    cairo_paint(cr);
-  }
-  cairo_destroy(cr);
-  cairo_surface_t *out =
-      makeDesaturatedOverlay(scaled, pixelSize, 0.8, overlayColor, 0.10);
-  cairo_surface_destroy(scaled);
-  surfaceCache_[key] = out;
+  ltk::Painter p = ltk::Painter::createOffscreen(pixelSize, pixelSize, 1.0);
+  if (!p.valid())
+    return {};
+  p.clear();
+  p.drawImage(src, {0.0, 0.0, static_cast<double>(pixelSize),
+                    static_cast<double>(pixelSize)},
+              ltk::ImageFit::Contain);
+  ltk::Image out = p.snapshotImage().monochromeTinted(overlayColor, 0.8, 0.10);
+  imageCache_[key] = out;
   return out;
 }
 

@@ -205,7 +205,7 @@ public:
   BarConfig &mutableConfig() { return config_; }
   const AppearancePalette &appearance() const { return appearance_; }
   AppearancePalette &mutableAppearance() { return appearance_; }
-  const lui::Theme &theme() const { return appearance_.luiTheme; }
+  const ltk::Theme &theme() const { return appearance_.ltkTheme; }
 
   const std::string &configFilePath() const { return userConfigFilePath_; }
   const std::string &colorsFilePath() const { return colorsFilePath_; }

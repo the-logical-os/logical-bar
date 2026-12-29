@@ -2,21 +2,15 @@
 
 #include "core/Types.hpp"
 #include "ui/BarPrimitives.hpp"
-#include "wayland/WaylandApp.hpp"
-
-#include <logical-ui/LogicalUI.hpp>
 
 #include <logical-pkg/LogicalPkg.hpp>
 
-#include <cairo/cairo.h>
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
 
 namespace lbar::ui {
-
-using lui::TextFieldController;
 
 struct PackageCardSpec {
   std::string packageName;
@@ -34,14 +28,14 @@ public:
   void setSpec(PackageCardSpec spec);
   const PackageCardSpec &spec() const { return spec_; }
 
-  void render(cairo_t *cr, const AppearancePalette &ap, const Rect &area,
+  void render(ltk::Painter &p, const AppearancePalette &ap, const Rect &area,
               const lpkg::PackageState &pkgState, uint64_t nowMs);
   bool tick(uint64_t nowMs, const lpkg::PackageState &pkgState);
   uint64_t nextWakeupMs(uint64_t nowMs, const lpkg::PackageState &pkgState,
                         bool framePending) const;
 
-  CursorKind handleMotion(double x, double y, uint64_t nowMs,
-                          bool &outHoverChanged);
+  ltk::wayland::CursorKind handleMotion(double x, double y, uint64_t nowMs,
+                                        bool &outHoverChanged);
   void handleLeave(uint64_t nowMs);
   bool handleButton(uint32_t btn, bool pressed, double x, double y,
                     lpkg::PackageManager &pm,
@@ -51,7 +45,9 @@ public:
                  uint64_t nowMs);
 
   void resetPrompt();
-  bool isPromptOpen() const { return pendingAction_ != lpkg::PackageAction::None; }
+  bool isPromptOpen() const {
+    return pendingAction_ != lpkg::PackageAction::None;
+  }
 
   void openPromptForSnapshot(lpkg::PackageAction action,
                              const std::string &demoPwd = "",
@@ -91,7 +87,7 @@ private:
   void requestRedraw();
 
   PackageCardSpec spec_{};
-  TextFieldController passwordInput_;
+  ltk::TextFieldState passwordInput_;
   bool passwordVisible_ = false;
   bool passwordFocused_ = false;
   lpkg::PackageAction pendingAction_ = lpkg::PackageAction::None;

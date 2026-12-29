@@ -2,7 +2,8 @@
 
 #include "bar/BarState.hpp"
 #include "sidebar_right/SidebarRightRender.hpp"
-#include "wayland/WaylandApp.hpp"
+
+#include <logical-toolkit/SurfaceHost.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -11,16 +12,17 @@ namespace lbar::sr {
 
 class SidebarRight {
 public:
-  SidebarRight(WaylandApp &wl, BarServices &svc);
+  SidebarRight(ltk::wayland::AppLoop &wl, BarServices &svc);
   ~SidebarRight();
 
-  void setOutput(OutputInfo *out) {
+  void setOutput(ltk::wayland::OutputInfo *out) {
     if (output_ == out)
       return;
     output_ = out;
     if (open_ && surface_.isCreated())
       close();
   }
+  void setTheme(const ltk::Theme &theme) { host_.setTheme(theme); }
   void open();
   void close();
   void toggle();
@@ -42,7 +44,7 @@ public:
   std::function<void()> onOpenSession;
 
 private:
-  void render(cairo_t *cr, int w, int h);
+  void render(ltk::Painter &p, int w, int h);
   void handleMotion(double x, double y);
   void handleLeave();
   void handleButton(uint32_t btn, bool pressed, double x, double y);
@@ -66,10 +68,13 @@ private:
   void startClearAllNotifications();
   void flushPendingNotifDismissals();
 
-  WaylandApp &wl_;
+  ltk::wayland::AppLoop &wl_;
   BarServices &svc_;
-  OutputInfo *output_ = nullptr;
-  LayerSurface surface_;
+  ltk::wayland::OutputInfo *output_ = nullptr;
+  ltk::wayland::LayerSurface surface_;
+  ltk::SurfaceHost host_;
+  ltk::wayland::CursorKind desiredCursor_ = ltk::wayland::CursorKind::Default;
+  bool pointerInside_ = false;
   SidebarRightViewState vs_{};
 
   // Interactive springs & tweens

@@ -62,53 +62,15 @@ std::string makeBulletMask(size_t n) {
 }
 
 
-void getEffectiveScale(cairo_t *cr, double &sx, double &sy) {
-  double dsx = 1.0, dsy = 1.0;
-  if (cairo_surface_t *target = cairo_get_target(cr))
-    cairo_surface_get_device_scale(target, &dsx, &dsy);
-  cairo_matrix_t ctm;
-  cairo_get_matrix(cr, &ctm);
-  sx = std::max(0.5, dsx * std::hypot(ctm.xx, ctm.yx));
-  sy = std::max(0.5, dsy * std::hypot(ctm.xy, ctm.yy));
-}
-
-bool ensureCachedSurface(CachedCairoSurface &cache, double logicalW,
-                         double logicalH, double sx, double sy) {
-  int pw = std::max(1, static_cast<int>(std::ceil(logicalW * sx)));
-  int ph = std::max(1, static_cast<int>(std::ceil(logicalH * sy)));
-  if (cache.surface && cache.pixW == pw && cache.pixH == ph &&
-      std::abs(cache.scaleX - sx) < 1e-4 &&
-      std::abs(cache.scaleY - sy) < 1e-4) {
-    cache.logicalW = logicalW;
-    cache.logicalH = logicalH;
-    return true;
-  }
-  cache.reset();
-  cache.surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pw, ph);
-  if (cairo_surface_status(cache.surface) != CAIRO_STATUS_SUCCESS) {
-    cache.reset();
-    return false;
-  }
-  cairo_surface_set_device_scale(cache.surface, sx, sy);
-  cache.pixW = pw;
-  cache.pixH = ph;
-  cache.scaleX = sx;
-  cache.scaleY = sy;
-  cache.logicalW = logicalW;
-  cache.logicalH = logicalH;
-  return true;
-}
-
 uint64_t computeBackdropKey(const BarServices &svc, int winW, int winH,
-                            double effSx, double effSy,
+                            double effScale,
                             const SidebarRightViewState &vs) {
   const auto &cfg = svc.cfg.config();
   const auto &ap = svc.cfg.appearance();
   uint64_t h = 14695981039346656037ULL;
   h = hashCombine(h, static_cast<uint64_t>(winW));
   h = hashCombine(h, static_cast<uint64_t>(winH));
-  h = hashDouble(h, effSx);
-  h = hashDouble(h, effSy);
+  h = hashDouble(h, effScale);
   h = hashCombine(h, cfg.bottom ? 1 : 0);
   h = hashCombine(h, static_cast<uint64_t>(cfg.cornerStyle));
   h = hashStr(h, cfg.quickTogglesStyle);
@@ -203,16 +165,15 @@ uint64_t computeBackdropKey(const BarServices &svc, int winW, int winH,
 }
 
 uint64_t computeDialogContentKey(const BarServices &svc, const Rect &dlg,
-                                 RightDialogKind kind, double effSx,
-                                 double effSy, const SidebarRightViewState &vs,
+                                 RightDialogKind kind, double effScale,
+                                 const SidebarRightViewState &vs,
                                  uint64_t nowMs) {
   const auto &ap = svc.cfg.appearance();
   uint64_t h = 14695981039346656037ULL;
   h = hashCombine(h, static_cast<uint64_t>(kind));
   h = hashDouble(h, dlg.w);
   h = hashDouble(h, dlg.h);
-  h = hashDouble(h, effSx);
-  h = hashDouble(h, effSy);
+  h = hashDouble(h, effScale);
   h = hashColor(h, ap.colors.colPrimary);
   h = hashColor(h, ap.m3.m3surfaceContainerHigh);
   h = hashColor(h, ap.m3.m3onSurface);
@@ -320,17 +281,17 @@ uint64_t computeDialogContentKey(const BarServices &svc, const Rect &dlg,
   return h;
 }
 
-void drawIndeterminateProgressBar(cairo_t *cr, const AppearancePalette &ap,
+void drawIndeterminateProgressBar(ltk::Painter &p, const AppearancePalette &ap,
                                   double x, double y, double w, bool active,
                                   uint64_t nowMs, double alpha) {
   double h = 4.0;
-  lui::drawRoundedRect(cr, x, y, w, h, h * 0.5,
-                       ap.m3.m3outlineVariant.withAlpha(0.55 * alpha));
+  Rect track{x, y, w, h};
+  p.fillRoundedRect(track, ltk::CornerRadii(h * 0.5),
+                    ap.m3.m3outlineVariant.withAlpha(0.55 * alpha));
   if (!active)
     return;
-  cairo_save(cr);
-  lui::roundedRectPath(cr, x, y, w, h, h * 0.5);
-  cairo_clip(cr);
+  p.save();
+  p.clipRoundedRect(track, ltk::CornerRadii(h * 0.5));
   double phase = (nowMs == 0)
                      ? 0.35
                      : std::fmod(static_cast<double>(nowMs) / 1600.0, 1.0);
@@ -338,14 +299,14 @@ void drawIndeterminateProgressBar(cairo_t *cr, const AppearancePalette &ap,
   double l1 = 0.28;
   double s2 = std::fmod(phase + 0.55, 1.0) * 1.25 - 0.25;
   double l2 = 0.18;
-  lui::drawRoundedRect(cr, x + s1 * w, y, l1 * w, h, h * 0.5,
-                       ap.colors.colPrimary.withAlpha(alpha));
-  lui::drawRoundedRect(cr, x + s2 * w, y, l2 * w, h, h * 0.5,
-                       ap.colors.colPrimary.withAlpha(alpha));
-  cairo_restore(cr);
+  p.fillRoundedRect(Rect{x + s1 * w, y, l1 * w, h}, ltk::CornerRadii(h * 0.5),
+                    ap.colors.colPrimary.withAlpha(alpha));
+  p.fillRoundedRect(Rect{x + s2 * w, y, l2 * w, h}, ltk::CornerRadii(h * 0.5),
+                    ap.colors.colPrimary.withAlpha(alpha));
+  p.restore();
 }
 
-void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
+void drawActiveDialogContent(ltk::Painter &p, const BarServices &svc,
                              const Rect &dlg, RightDialogKind kind,
                              SidebarRightViewState &vs, uint64_t nowMs,
                              bool skipIndeterminate) {
@@ -396,7 +357,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     titleOpts.sizePx = 22.0;
     titleOpts.weight = 500;
     titleOpts.align = ui::Align::Center;
-    ui::drawUiText(cr, title, ap.m3.m3onSurface,
+    ui::drawUiText(p, title, ap.m3.m3onSurface,
                    Rect{dlg.x + 52.0, dlg.y + 18.0, dlg.w - 104.0, 28.0},
                    titleOpts);
 
@@ -406,8 +367,8 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
                           vs.hoverAnims.hover(kAnimDialogRefresh),
                           vs.hoverAnims.press(kAnimDialogRefresh));
     if (refBg.a > 0.001)
-      lui::drawRoundedRect(cr, refR.x, refR.y, refR.w, refR.h, 16.0, refBg);
-    ui::drawSymbol(cr, "refresh", 18.0,
+      p.fillRoundedRect(refR, ltk::CornerRadii(16.0), refBg);
+    ui::drawSymbol(p, "refresh", 18.0,
                    busyOrScan ? ap.colors.colPrimary : ap.colors.colSubtext,
                    refR.x + 16.0, refR.y + 16.0, 0.0);
     pushHit(vs, SrHitKind::DialogRefresh, refR, -1, "", kAnimDialogRefresh);
@@ -421,13 +382,13 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     subOpts.sizePx = 12.5;
     subOpts.weight = 400;
     subOpts.align = ui::Align::Center;
-    ui::drawUiText(cr, subText, ap.colors.colSubtext,
+    ui::drawUiText(p, subText, ap.colors.colSubtext,
                    Rect{dlg.x + 24.0, dlg.y + 49.0, dlg.w - 48.0, 18.0},
                    subOpts);
 
     if (!skipIndeterminate) {
       double barW = dlg.w * 0.56;
-      drawIndeterminateProgressBar(cr, ap, dlg.x + (dlg.w - barW) * 0.5,
+      drawIndeterminateProgressBar(p, ap, dlg.x + (dlg.w - barW) * 0.5,
                                    dlg.y + 76.0, barW, busyOrScan, nowMs);
     }
 
@@ -438,10 +399,10 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     titleOpts.family = ap.fontFamily.title;
     titleOpts.sizePx = ap.fontSize.title;
     titleOpts.weight = 500;
-    ui::drawUiText(cr, title, ap.m3.m3onSurface,
+    ui::drawUiText(p, title, ap.m3.m3onSurface,
                    Rect{dlg.x + pad, dlg.y + 18.0, dlg.w - pad * 2.0, 30.0},
                    titleOpts);
-    ui::drawDivider(cr, dlg.x, dlg.y + 56.0, dlg.w, false,
+    ui::drawDivider(p, dlg.x, dlg.y + 56.0, dlg.w, false,
                     ap.colors.colOutlineVariant);
   }
   vs.dialogListRect = body;
@@ -463,13 +424,13 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
       vs.dialogMaxScroll = 0.0;
       double cx = body.x + body.w * 0.5;
       double cy = body.y + body.h * 0.5 - 12.0;
-      ui::drawSymbol(cr, "wifi_off", 40.0, ap.colors.colSubtext, cx, cy - 16.0,
+      ui::drawSymbol(p, "wifi_off", 40.0, ap.colors.colSubtext, cx, cy - 16.0,
                      0.0);
       ui::UiTextOptions eopts;
       eopts.family = ap.fontFamily.main;
       eopts.sizePx = ap.fontSize.normal;
       eopts.align = ui::Align::Center;
-      ui::drawUiText(cr, "Wi-Fi is turned off", ap.colors.colSubtext,
+      ui::drawUiText(p, "Wi-Fi is turned off", ap.colors.colSubtext,
                      Rect{body.x, cy + 16.0, body.w, 22.0}, eopts);
     } else if (nets.empty()) {
       vs.dialogMaxScroll = 0.0;
@@ -477,7 +438,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
       eopts.family = ap.fontFamily.main;
       eopts.sizePx = ap.fontSize.normal;
       eopts.align = ui::Align::Center;
-      ui::drawUiText(cr,
+      ui::drawUiText(p,
                      netState.wifiScanning ? "Scanning for networks…"
                                            : "No Wi-Fi networks found",
                      ap.colors.colSubtext, body, eopts);
@@ -505,9 +466,8 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
       vs.dialogMaxScroll = std::max(0.0, totalH - body.h);
       vs.dialogScrollY = std::clamp(vs.dialogScrollY, 0.0, vs.dialogMaxScroll);
 
-      cairo_save(cr);
-      cairo_rectangle(cr, body.x, body.y, body.w, body.h);
-      cairo_clip(cr);
+      p.save();
+      p.clipRect(body);
 
       double iy = body.y - vs.dialogScrollY;
       for (size_t i = 0; i < nets.size(); ++i) {
@@ -532,13 +492,10 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
           Color cardBg = Color::mix(ap.colors.colPrimaryContainer, hovBg, ef);
           double rad = 16.0 + 2.0 * ef;
 
-          cairo_save(cr);
-          lui::roundedRectPath(cr, row.x, row.y, row.w, row.h, rad);
-          if (cardBg.a > 0.001) {
-            lui::setColor(cr, cardBg);
-            cairo_fill_preserve(cr);
-          }
-          cairo_clip(cr);
+          p.save();
+          if (cardBg.a > 0.001)
+            p.fillRoundedRect(row, ltk::CornerRadii(rad), cardBg);
+          p.clipRoundedRect(row, ltk::CornerRadii(rad));
 
           // Left 36x36 circular icon badge
           bool highlighted = apInfo.active || apInfo.saved;
@@ -546,9 +503,9 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
                                       : ap.colors.colSecondaryContainer;
           Color badgeFg = highlighted ? ap.colors.colOnPrimary
                                       : ap.colors.colOnSecondaryContainer;
-          lui::drawRoundedRect(cr, row.x + 12.0, row.y + 12.0, 36.0, 36.0, 18.0,
-                               badgeBg);
-          ui::drawSymbol(cr, wifiSignalMaterialIcon(apInfo.strength), 19.0,
+          p.fillRoundedRect(Rect{row.x + 12.0, row.y + 12.0, 36.0, 36.0},
+                            ltk::CornerRadii(18.0), badgeBg);
+          ui::drawSymbol(p, wifiSignalMaterialIcon(apInfo.strength), 19.0,
                          badgeFg, row.x + 30.0, row.y + 30.0, 0.0);
 
           // SSID & subtitle
@@ -563,7 +520,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
           nopts.family = ap.fontFamily.main;
           nopts.sizePx = 14.5;
           nopts.weight = 500;
-          ui::drawUiText(cr, apInfo.ssid, titleCol,
+          ui::drawUiText(p, apInfo.ssid, titleCol,
                          Rect{row.x + 60.0, row.y + 11.0, textW, 20.0}, nopts);
 
           std::string sub;
@@ -588,14 +545,14 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
           }
           nopts.sizePx = 12.5;
           nopts.weight = 400;
-          ui::drawUiText(cr, sub, subCol,
+          ui::drawUiText(p, sub, subCol,
                          Rect{row.x + 60.0, row.y + 31.0, textW, 18.0}, nopts);
 
           if (hasLock) {
-            ui::drawSymbol(cr, "lock", 15.0, subCol, row.x + row.w - 50.0,
+            ui::drawSymbol(p, "lock", 15.0, subCol, row.x + row.w - 50.0,
                            row.y + 30.0, 0.0);
           }
-          ui::drawSymbol(cr, "keyboard_arrow_down", 20.0, titleCol,
+          ui::drawSymbol(p, "keyboard_arrow_down", 20.0, titleCol,
                          row.x + row.w - 24.0, row.y + 30.0, 0.0, -1,
                          ef * 3.14159265359);
 
@@ -611,11 +568,12 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
                   vs.wifiPassFocused
                       ? ap.colors.colPrimary
                       : ap.colors.colOutlineVariant.withAlpha(0.8);
-              lui::drawRoundedRect(
-                  cr, inpR.x, inpR.y, inpR.w, inpR.h, 12.0,
-                  ap.m3.m3surfaceContainerHigh.withAlpha(contentA),
-                  borderC.withAlpha(borderC.a * contentA),
-                  vs.wifiPassFocused ? 1.5 : 1.0);
+              p.fillRoundedRect(
+                  inpR, ltk::CornerRadii(12.0),
+                  ap.m3.m3surfaceContainerHigh.withAlpha(contentA));
+              p.strokeRoundedRect(inpR, ltk::CornerRadii(12.0),
+                                  borderC.withAlpha(borderC.a * contentA),
+                                  vs.wifiPassFocused ? 1.5 : 1.0);
 
               std::string rawPwd = vs.wifiPassInput.text();
               bool masked = !vs.wifiPassVisible;
@@ -629,7 +587,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
               popts.sizePx = ap.fontSize.small;
               popts.weight = 400;
               popts.alpha = contentA;
-              ui::drawUiText(cr, dispPwd.empty() ? "Password" : dispPwd,
+              ui::drawUiText(p, dispPwd.empty() ? "Password" : dispPwd,
                              dispPwd.empty() ? ap.colors.colSubtext
                                              : ap.m3.m3onSurface,
                              textR, popts);
@@ -643,25 +601,25 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
                     masked ? makeBulletMask(utf8CodepointCount(rawPwd, curByte))
                            : rawPwd.substr(0, curByte);
                 double px =
-                    ui::measureUiText(cr, prefix, ap.fontFamily.main,
+                    ui::measureUiText(&p, prefix, ap.fontFamily.main,
                                       ap.fontSize.small, 400)
                         .x;
                 double cx = std::min(textR.x + textR.w - 1.0, textR.x + px);
-                lui::drawRoundedRect(
-                    cr, cx, inpR.y + 10.0, 1.5, 18.0, 0.75,
-                    ap.colors.colPrimary.withAlpha(contentA));
+                p.fillRoundedRect(Rect{cx, inpR.y + 10.0, 1.5, 18.0},
+                                  ltk::CornerRadii(0.75),
+                                  ap.colors.colPrimary.withAlpha(contentA));
               }
 
               Rect eyeR{inpR.x + inpR.w - 34.0, inpR.y + 3.0, 32.0, 32.0};
               double eh = vs.hoverAnims.hover(kAnimDialogEye);
               if (eh > 0.01 && isExp) {
-                lui::drawRoundedRect(
-                    cr, eyeR.x, eyeR.y, eyeR.w, eyeR.h, 16.0,
+                p.fillRoundedRect(
+                    eyeR, ltk::CornerRadii(16.0),
                     ap.colors.colLayer3Hover.withAlpha(
                         ap.colors.colLayer3Hover.a * eh * contentA));
               }
               ui::drawSymbol(
-                  cr, vs.wifiPassVisible ? "visibility_off" : "visibility",
+                  p, vs.wifiPassVisible ? "visibility_off" : "visibility",
                   18.0, ap.colors.colSubtext.withAlpha(contentA),
                   eyeR.x + 16.0, eyeR.y + 16.0, 0.0);
 
@@ -671,7 +629,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
                 eropts.sizePx = 12.0;
                 eropts.weight = 450;
                 eropts.alpha = contentA;
-                ui::drawUiText(cr, netState.lastErrorMsg, ap.colors.colError,
+                ui::drawUiText(p, netState.lastErrorMsg, ap.colors.colError,
                                Rect{inpR.x + 4.0, inpR.y + 40.0, inpR.w - 8.0,
                                     18.0},
                                eropts);
@@ -693,7 +651,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
             double rx = row.x + row.w - 14.0;
             auto drawPillBtn = [&](const std::string &lbl, SrHitKind hk,
                                    int btnAid, bool disabled) {
-              double tw = ui::measureUiText(cr, lbl, ap.fontFamily.main,
+              double tw = ui::measureUiText(&p, lbl, ap.fontFamily.main,
                                             ap.fontSize.small, 500)
                               .x;
               double bw = std::max(84.0, tw + 36.0);
@@ -705,8 +663,8 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
                                   ap.colors.colPrimaryHover,
                                   ap.colors.colPrimaryActive, bh, bp);
               double ba = contentA * (disabled ? 0.65 : 1.0);
-              lui::drawRoundedRect(cr, br.x, br.y, br.w, br.h, 19.0,
-                                   bBg.withAlpha(bBg.a * ba));
+              p.fillRoundedRect(br, ltk::CornerRadii(19.0),
+                                bBg.withAlpha(bBg.a * ba));
               ui::UiTextOptions bopts;
               bopts.family = ap.fontFamily.main;
               bopts.sizePx = ap.fontSize.small;
@@ -714,7 +672,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
               bopts.align = ui::Align::Center;
               bopts.alpha = ba;
               bopts.elideRight = false;
-              ui::drawUiText(cr, lbl, ap.colors.colOnPrimary, br, bopts);
+              ui::drawUiText(p, lbl, ap.colors.colOnPrimary, br, bopts);
               if (!disabled && isExp && ef > 0.5)
                 pushHit(vs, hk, br, static_cast<int>(i), apInfo.ssid, btnAid);
             };
@@ -735,11 +693,11 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
               drawPillBtn("Connect", SrHitKind::DialogWifiConnect, aid1, false);
             }
           }
-          cairo_restore(cr);
+          p.restore();
         }
         iy += rowH + cardGap;
       }
-      cairo_restore(cr);
+      p.restore();
     }
   } else if (kind == RightDialogKind::Bluetooth) {
     const auto &btState = svc.bluetooth.state();
@@ -748,13 +706,13 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
       vs.dialogMaxScroll = 0.0;
       double cx = body.x + body.w * 0.5;
       double cy = body.y + body.h * 0.5 - 12.0;
-      ui::drawSymbol(cr, "bluetooth_disabled", 40.0, ap.colors.colSubtext, cx,
+      ui::drawSymbol(p, "bluetooth_disabled", 40.0, ap.colors.colSubtext, cx,
                      cy - 16.0, 0.0);
       ui::UiTextOptions eopts;
       eopts.family = ap.fontFamily.main;
       eopts.sizePx = ap.fontSize.normal;
       eopts.align = ui::Align::Center;
-      ui::drawUiText(cr, "Bluetooth is turned off", ap.colors.colSubtext,
+      ui::drawUiText(p, "Bluetooth is turned off", ap.colors.colSubtext,
                      Rect{body.x, cy + 16.0, body.w, 22.0}, eopts);
     } else if (devs.empty()) {
       vs.dialogMaxScroll = 0.0;
@@ -762,7 +720,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
       eopts.family = ap.fontFamily.main;
       eopts.sizePx = ap.fontSize.normal;
       eopts.align = ui::Align::Center;
-      ui::drawUiText(cr,
+      ui::drawUiText(p,
                      btState.discovering ? "Searching for devices…"
                                          : "No Bluetooth devices",
                      ap.colors.colSubtext, body, eopts);
@@ -779,9 +737,8 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
       vs.dialogMaxScroll = std::max(0.0, totalH - body.h);
       vs.dialogScrollY = std::clamp(vs.dialogScrollY, 0.0, vs.dialogMaxScroll);
 
-      cairo_save(cr);
-      cairo_rectangle(cr, body.x, body.y, body.w, body.h);
-      cairo_clip(cr);
+      p.save();
+      p.clipRect(body);
 
       double iy = body.y - vs.dialogScrollY;
       for (size_t i = 0; i < devs.size(); ++i) {
@@ -802,22 +759,19 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
           Color cardBg = Color::mix(ap.colors.colPrimaryContainer, hovBg, ef);
           double rad = 16.0 + 2.0 * ef;
 
-          cairo_save(cr);
-          lui::roundedRectPath(cr, row.x, row.y, row.w, row.h, rad);
-          if (cardBg.a > 0.001) {
-            lui::setColor(cr, cardBg);
-            cairo_fill_preserve(cr);
-          }
-          cairo_clip(cr);
+          p.save();
+          if (cardBg.a > 0.001)
+            p.fillRoundedRect(row, ltk::CornerRadii(rad), cardBg);
+          p.clipRoundedRect(row, ltk::CornerRadii(rad));
 
           bool highlighted = d.connected || d.paired;
           Color badgeBg = highlighted ? ap.colors.colPrimary
                                       : ap.colors.colSecondaryContainer;
           Color badgeFg = highlighted ? ap.colors.colOnPrimary
                                       : ap.colors.colOnSecondaryContainer;
-          lui::drawRoundedRect(cr, row.x + 12.0, row.y + 12.0, 36.0, 36.0, 18.0,
-                               badgeBg);
-          ui::drawSymbol(cr, btDeviceMaterialIcon(d.icon), 19.0, badgeFg,
+          p.fillRoundedRect(Rect{row.x + 12.0, row.y + 12.0, 36.0, 36.0},
+                            ltk::CornerRadii(18.0), badgeBg);
+          ui::drawSymbol(p, btDeviceMaterialIcon(d.icon), 19.0, badgeFg,
                          row.x + 30.0, row.y + 30.0, 0.0);
 
           Color titleCol = Color::mix(ap.colors.colOnPrimaryContainer,
@@ -830,7 +784,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
           nopts.family = ap.fontFamily.main;
           nopts.sizePx = 14.5;
           nopts.weight = 500;
-          ui::drawUiText(cr, d.name.empty() ? d.address : d.name, titleCol,
+          ui::drawUiText(p, d.name.empty() ? d.address : d.name, titleCol,
                          Rect{row.x + 60.0, row.y + 11.0, textW, 20.0}, nopts);
 
           std::string sub = isBusy ? (btState.busyAction.empty()
@@ -843,10 +797,10 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
             sub += " • " + std::to_string(d.batteryPct) + "%";
           nopts.sizePx = 12.5;
           nopts.weight = 400;
-          ui::drawUiText(cr, sub, subCol,
+          ui::drawUiText(p, sub, subCol,
                          Rect{row.x + 60.0, row.y + 31.0, textW, 18.0}, nopts);
 
-          ui::drawSymbol(cr, "keyboard_arrow_down", 20.0, titleCol,
+          ui::drawSymbol(p, "keyboard_arrow_down", 20.0, titleCol,
                          row.x + row.w - 24.0, row.y + 30.0, 0.0, -1,
                          ef * 3.14159265359);
 
@@ -861,7 +815,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
             double rx = row.x + row.w - 14.0;
             auto drawPillBtn = [&](const std::string &lbl, SrHitKind hk,
                                    int btnAid, bool disabled) {
-              double tw = ui::measureUiText(cr, lbl, ap.fontFamily.main,
+              double tw = ui::measureUiText(&p, lbl, ap.fontFamily.main,
                                             ap.fontSize.small, 500)
                               .x;
               double bw = std::max(84.0, tw + 36.0);
@@ -873,8 +827,8 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
                                   ap.colors.colPrimaryHover,
                                   ap.colors.colPrimaryActive, bh, bp);
               double ba = contentA * (disabled ? 0.65 : 1.0);
-              lui::drawRoundedRect(cr, br.x, br.y, br.w, br.h, 19.0,
-                                   bBg.withAlpha(bBg.a * ba));
+              p.fillRoundedRect(br, ltk::CornerRadii(19.0),
+                                bBg.withAlpha(bBg.a * ba));
               ui::UiTextOptions bopts;
               bopts.family = ap.fontFamily.main;
               bopts.sizePx = ap.fontSize.small;
@@ -882,7 +836,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
               bopts.align = ui::Align::Center;
               bopts.alpha = ba;
               bopts.elideRight = false;
-              ui::drawUiText(cr, lbl, ap.colors.colOnPrimary, br, bopts);
+              ui::drawUiText(p, lbl, ap.colors.colOnPrimary, br, bopts);
               if (!disabled && isExp && ef > 0.5)
                 pushHit(vs, hk, br, static_cast<int>(i), d.path, btnAid);
             };
@@ -905,11 +859,11 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
                           false);
             }
           }
-          cairo_restore(cr);
+          p.restore();
         }
         iy += rowH + cardGap;
       }
-      cairo_restore(cr);
+      p.restore();
     }
   } else if (kind == RightDialogKind::AudioOutput ||
              kind == RightDialogKind::AudioInput) {
@@ -924,16 +878,16 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
       // Exact VolumeDialogContent.qml Cookie7Sided placeholder
       double cx = body.x + body.w * 0.5;
       double cy = body.y + listH * 0.5 - 16.0;
-      ui::drawMaterialShape(cr, ui::MaterialShapeKind::Cookie7Sided, cx, cy,
+      ui::drawMaterialShape(p, ui::MaterialShapeKind::Cookie7Sided, cx, cy,
                             80.0, ap.colors.colSecondaryContainer);
-      ui::drawSymbol(cr, "widgets", 56.0, ap.colors.colOnSecondaryContainer, cx,
+      ui::drawSymbol(p, "widgets", 56.0, ap.colors.colOnSecondaryContainer, cx,
                      cy, 0.0);
       ui::UiTextOptions eopts;
       eopts.family = ap.fontFamily.title;
       eopts.sizePx = ap.fontSize.larger;
       eopts.weight = 500;
       eopts.align = ui::Align::Center;
-      ui::drawUiText(cr, "No applications", ap.m3.m3outline,
+      ui::drawUiText(p, "No applications", ap.m3.m3outline,
                      Rect{body.x, cy + 48.0, body.w, 24.0}, eopts);
     } else {
       double iy = body.y + 8.0;
@@ -945,17 +899,17 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
         nopts.family = ap.fontFamily.main;
         nopts.sizePx = ap.fontSize.small;
         nopts.weight = 500;
-        ui::drawUiText(cr, s.name, ap.colors.colOnLayer1,
+        ui::drawUiText(p, s.name, ap.colors.colOnLayer1,
                        Rect{body.x + 8.0, iy, body.w - 48.0, 20.0}, nopts);
         int aid = kAnimDialogRowBase + static_cast<int>(i % 50);
         Rect muteR{body.x + body.w - 32.0, iy - 4.0, 28.0, 28.0};
         if (vs.hoverAnims.hover(aid) > 0.01) {
-          lui::drawRoundedRect(
-              cr, muteR.x, muteR.y, 28.0, 28.0, 14.0,
+          p.fillRoundedRect(
+              muteR, ltk::CornerRadii(14.0),
               ap.colors.colLayer3Hover.withAlpha(ap.colors.colLayer3Hover.a *
                                                  vs.hoverAnims.hover(aid)));
         }
-        ui::drawSymbol(cr, s.muted ? "volume_off" : "volume_up", 18.0,
+        ui::drawSymbol(p, s.muted ? "volume_off" : "volume_up", 18.0,
                        s.muted ? ap.colors.colError : ap.colors.colOnLayer1,
                        muteR.x + 14.0, muteR.y + 14.0, 0.0);
         pushHit(vs, SrHitKind::DialogAudioStreamMute, muteR, s.id, "", aid);
@@ -968,7 +922,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
         sp.pressed = vs.draggingSlider &&
                      vs.draggedSliderKind == SrHitKind::DialogAudioStreamSlider &&
                      vs.draggedSliderId == s.id;
-        ui::drawM3Slider(cr, ap, sp);
+        ui::drawM3Slider(p, ap, sp);
         pushHit(vs, SrHitKind::DialogAudioStreamSlider, sp.rect, s.id);
         iy += 66.0;
       }
@@ -986,15 +940,16 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
                         ap.colors.colLayer2Active,
                         vs.hoverAnims.hover(kAnimDialogRowBase + 90),
                         vs.hoverAnims.press(kAnimDialogRowBase + 90));
-    lui::drawRoundedRect(cr, devR.x, devR.y, devR.w, devR.h, 12.0, dBg,
-                         ap.colors.colOutlineVariant, 1.0);
+    p.fillRoundedRect(devR, ltk::CornerRadii(12.0), dBg);
+    p.strokeRoundedRect(devR, ltk::CornerRadii(12.0),
+                        ap.colors.colOutlineVariant, 1.0);
     ui::UiTextOptions dopts;
     dopts.family = ap.fontFamily.main;
     dopts.sizePx = ap.fontSize.small;
     dopts.weight = 450;
-    ui::drawUiText(cr, defName, ap.colors.colOnLayer1,
+    ui::drawUiText(p, defName, ap.colors.colOnLayer1,
                    Rect{devR.x + 12.0, devR.y, devR.w - 40.0, devR.h}, dopts);
-    ui::drawSymbol(cr, "expand_more", 18.0, ap.colors.colSubtext,
+    ui::drawSymbol(p, "expand_more", 18.0, ap.colors.colSubtext,
                    devR.x + devR.w - 18.0, devR.y + devR.h * 0.5, 0.0);
     pushHit(vs, SrHitKind::DialogAudioDevice, devR, isSink ? 1 : 0, "",
             kAnimDialogRowBase + 90);
@@ -1007,23 +962,23 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
       sopts.family = ap.fontFamily.main;
       sopts.sizePx = ap.fontSize.small;
       sopts.weight = 600;
-      ui::drawUiText(cr, lbl, ap.colors.colPrimary,
+      ui::drawUiText(p, lbl, ap.colors.colPrimary,
                      Rect{body.x + 8.0, sy, body.w - 16.0, 20.0}, sopts);
-      ui::drawDivider(cr, body.x + 6.0, sy + 22.0, body.w - 12.0, false,
+      ui::drawDivider(p, body.x + 6.0, sy + 22.0, body.w - 12.0, false,
                       ap.colors.colOutlineVariant);
       sy += 28.0;
     };
 
     section("Night Light");
     Rect sw1{body.x + 4.0, sy, body.w - 8.0, 38.0};
-    drawSwitchRow(cr, ap, sw1, "check", "Enable now", br.tempActive,
+    drawSwitchRow(p, ap, sw1, "check", "Enable now", br.tempActive,
                   vs.hoverAnims.hover(kAnimDialogRowBase + 0),
                   vs.hoverAnims.press(kAnimDialogRowBase + 0));
     pushHit(vs, SrHitKind::DialogNlEnable, sw1, -1, "", kAnimDialogRowBase + 0);
     sy += 40.0;
 
     Rect sw2{body.x + 4.0, sy, body.w - 8.0, 38.0};
-    drawSwitchRow(cr, ap, sw2, "night_sight_auto", "Automatic",
+    drawSwitchRow(p, ap, sw2, "night_sight_auto", "Automatic",
                   cfg.nightLightAutomatic,
                   vs.hoverAnims.hover(kAnimDialogRowBase + 1),
                   vs.hoverAnims.press(kAnimDialogRowBase + 1));
@@ -1034,7 +989,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     lopts.family = ap.fontFamily.main;
     lopts.sizePx = ap.fontSize.smaller;
     ui::drawUiText(
-        cr, "Intensity (" + std::to_string(cfg.nightLightColorTemp) + "K)",
+        p, "Intensity (" + std::to_string(cfg.nightLightColorTemp) + "K)",
         ap.colors.colSubtext, Rect{body.x + 12.0, sy, body.w - 24.0, 16.0},
         lopts);
     sy += 18.0;
@@ -1047,13 +1002,13 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     tsp.value = tempNorm;
     tsp.pressed = vs.draggingSlider &&
                   vs.draggedSliderKind == SrHitKind::DialogNlTempSlider;
-    ui::drawM3Slider(cr, ap, tsp);
+    ui::drawM3Slider(p, ap, tsp);
     pushHit(vs, SrHitKind::DialogNlTempSlider, tsp.rect);
     sy += 48.0;
 
     section("Anti-flashbang (experimental)");
     Rect sw3{body.x + 4.0, sy, body.w - 8.0, 38.0};
-    drawSwitchRow(cr, ap, sw3, "filter", "Content adjustment",
+    drawSwitchRow(p, ap, sw3, "filter", "Content adjustment",
                   svc.quickToggles.extraState().antiFlashbangShader,
                   vs.hoverAnims.hover(kAnimDialogRowBase + 2),
                   vs.hoverAnims.press(kAnimDialogRowBase + 2));
@@ -1061,7 +1016,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
             kAnimDialogRowBase + 2);
     sy += 40.0;
     Rect sw4{body.x + 4.0, sy, body.w - 8.0, 38.0};
-    drawSwitchRow(cr, ap, sw4, "light_mode", "Brightness adjustment",
+    drawSwitchRow(p, ap, sw4, "light_mode", "Brightness adjustment",
                   cfg.antiFlashbangEnable,
                   vs.hoverAnims.hover(kAnimDialogRowBase + 3),
                   vs.hoverAnims.press(kAnimDialogRowBase + 3));
@@ -1077,7 +1032,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     bsp.value = std::clamp(br.brightness, 0.0, 1.0);
     bsp.pressed = vs.draggingSlider &&
                   vs.draggedSliderKind == SrHitKind::DialogNlBrightSlider;
-    ui::drawM3Slider(cr, ap, bsp);
+    ui::drawM3Slider(p, ap, bsp);
     pushHit(vs, SrHitKind::DialogNlBrightSlider, bsp.rect);
     sy += 48.0;
 
@@ -1089,17 +1044,18 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     gsp.value = std::clamp((br.gamma - 20.0) / 80.0, 0.0, 1.0);
     gsp.pressed = vs.draggingSlider &&
                   vs.draggedSliderKind == SrHitKind::DialogNlGammaSlider;
-    ui::drawM3Slider(cr, ap, gsp);
+    ui::drawM3Slider(p, ap, gsp);
     pushHit(vs, SrHitKind::DialogNlGammaSlider, gsp.rect);
   } else if (kind == RightDialogKind::KdeConnect) {
     const auto &kc = svc.quickToggles.extraState().kdeConnect;
     double sy = body.y + 8.0;
     Rect devCard{body.x + 4.0, sy, body.w - 8.0, 60.0};
-    lui::drawRoundedRect(cr, devCard.x, devCard.y, devCard.w, devCard.h,
-                         ap.rounding.normal, ap.colors.colLayer2);
-    lui::drawRoundedRect(cr, devCard.x + 12.0, devCard.y + 11.0, 38.0, 38.0,
-                         19.0, ap.colors.colLayer1);
-    ui::drawSymbol(cr, kc.hasDevice ? "phone_android" : "phonelink_off", 22.0,
+    p.fillRoundedRect(devCard, ltk::CornerRadii(ap.rounding.normal),
+                      ap.colors.colLayer2);
+    p.fillRoundedRect(
+        Rect{devCard.x + 12.0, devCard.y + 11.0, 38.0, 38.0},
+        ltk::CornerRadii(19.0), ap.colors.colLayer1);
+    ui::drawSymbol(p, kc.hasDevice ? "phone_android" : "phonelink_off", 22.0,
                    kc.hasDevice ? ap.colors.colPrimary : ap.colors.colSubtext,
                    devCard.x + 31.0, devCard.y + 30.0, 0.0);
     ui::UiTextOptions nopts;
@@ -1107,7 +1063,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     nopts.sizePx = ap.fontSize.normal;
     nopts.weight = 600;
     ui::drawUiText(
-        cr, kc.hasDevice ? kc.primaryDeviceName : "No device connected",
+        p, kc.hasDevice ? kc.primaryDeviceName : "No device connected",
         ap.colors.colOnLayer2,
         Rect{devCard.x + 62.0, devCard.y + 10.0, devCard.w - 150.0, 22.0},
         nopts);
@@ -1118,27 +1074,27 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     if (kc.hasDevice && kc.primaryBatteryCharge >= 0)
       sub += " • " + std::to_string(kc.primaryBatteryCharge) + "%";
     ui::drawUiText(
-        cr, sub, ap.colors.colSubtext,
+        p, sub, ap.colors.colSubtext,
         Rect{devCard.x + 62.0, devCard.y + 31.0, devCard.w - 150.0, 18.0},
         nopts);
     if (kc.hasDevice) {
       Rect ringR{devCard.x + devCard.w - 82.0, devCard.y + 13.0, 34.0, 34.0};
       Rect pingR{devCard.x + devCard.w - 42.0, devCard.y + 13.0, 34.0, 34.0};
-      lui::drawRoundedRect(
-          cr, ringR.x, ringR.y, 34.0, 34.0, 17.0,
+      p.fillRoundedRect(
+          ringR, ltk::CornerRadii(17.0),
           stateBg(ap.colors.colLayer1, ap.colors.colLayer1Hover,
                   ap.colors.colLayer1Active,
                   vs.hoverAnims.hover(kAnimDialogRowBase + 10),
                   vs.hoverAnims.press(kAnimDialogRowBase + 10)));
-      lui::drawRoundedRect(
-          cr, pingR.x, pingR.y, 34.0, 34.0, 17.0,
+      p.fillRoundedRect(
+          pingR, ltk::CornerRadii(17.0),
           stateBg(ap.colors.colLayer1, ap.colors.colLayer1Hover,
                   ap.colors.colLayer1Active,
                   vs.hoverAnims.hover(kAnimDialogRowBase + 11),
                   vs.hoverAnims.press(kAnimDialogRowBase + 11)));
-      ui::drawSymbol(cr, "ring_volume", 18.0, ap.colors.colOnLayer2,
+      ui::drawSymbol(p, "ring_volume", 18.0, ap.colors.colOnLayer2,
                      ringR.x + 17.0, ringR.y + 17.0, 0.0);
-      ui::drawSymbol(cr, "cell_tower", 18.0, ap.colors.colOnLayer2,
+      ui::drawSymbol(p, "cell_tower", 18.0, ap.colors.colOnLayer2,
                      pingR.x + 17.0, pingR.y + 17.0, 0.0);
       pushHit(vs, SrHitKind::DialogKdeRing, ringR, -1, "",
               kAnimDialogRowBase + 10);
@@ -1148,30 +1104,27 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     sy += 70.0;
 
     Rect medCard{body.x + 4.0, sy, body.w - 8.0, 128.0};
-    lui::drawRoundedRect(cr, medCard.x, medCard.y, medCard.w, medCard.h,
-                         ap.rounding.normal, ap.colors.colLayer2);
+    p.fillRoundedRect(medCard, ltk::CornerRadii(ap.rounding.normal),
+                      ap.colors.colLayer2);
     Rect swPill{medCard.x + 12.0, medCard.y + 12.0, 132.0, 24.0};
-    lui::drawRoundedRect(cr, swPill.x, swPill.y, swPill.w, swPill.h, 12.0,
-                         ap.colors.colLayer1);
+    p.fillRoundedRect(swPill, ltk::CornerRadii(12.0), ap.colors.colLayer1);
     Rect phoneR{swPill.x + 2.0, swPill.y + 2.0, 62.0, 20.0};
     Rect pcR{phoneR.x + 64.0, swPill.y + 2.0, 62.0, 20.0};
-    lui::drawRoundedRect(cr, phoneR.x, phoneR.y, 62.0, 20.0, 10.0,
-                         !vs.kdeControlPc ? ap.colors.colPrimary
-                                          : Color{0, 0, 0, 0});
-    lui::drawRoundedRect(cr, pcR.x, pcR.y, 62.0, 20.0, 10.0,
-                         vs.kdeControlPc ? ap.colors.colPrimary
-                                         : Color{0, 0, 0, 0});
+    if (!vs.kdeControlPc)
+      p.fillRoundedRect(phoneR, ltk::CornerRadii(10.0), ap.colors.colPrimary);
+    else
+      p.fillRoundedRect(pcR, ltk::CornerRadii(10.0), ap.colors.colPrimary);
     ui::UiTextOptions swOpts;
     swOpts.family = ap.fontFamily.main;
     swOpts.sizePx = ap.fontSize.smaller;
     swOpts.weight = 500;
     swOpts.align = ui::Align::Center;
     ui::drawUiText(
-        cr, "Phone",
+        p, "Phone",
         !vs.kdeControlPc ? ap.colors.colOnPrimary : ap.colors.colOnLayer2,
         phoneR, swOpts);
     ui::drawUiText(
-        cr, "This PC",
+        p, "This PC",
         vs.kdeControlPc ? ap.colors.colOnPrimary : ap.colors.colOnLayer2, pcR,
         swOpts);
     pushHit(vs, SrHitKind::DialogKdeModePhone, phoneR);
@@ -1184,7 +1137,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     nopts.sizePx = ap.fontSize.small;
     nopts.weight = 600;
     ui::drawUiText(
-        cr, trk, ap.colors.colOnLayer2,
+        p, trk, ap.colors.colOnLayer2,
         Rect{medCard.x + 12.0, medCard.y + 44.0, medCard.w - 24.0, 20.0},
         nopts);
 
@@ -1193,19 +1146,16 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     Rect prevR{mcx - 66.0, mcy - 17.0, 34.0, 34.0};
     Rect playR{mcx - 21.0, mcy - 21.0, 42.0, 42.0};
     Rect nextR{mcx + 32.0, mcy - 17.0, 34.0, 34.0};
-    lui::drawRoundedRect(cr, prevR.x, prevR.y, 34.0, 34.0, 17.0,
-                         ap.colors.colLayer1);
-    lui::drawRoundedRect(cr, playR.x, playR.y, 42.0, 42.0, 21.0,
-                         ap.colors.colPrimary);
-    lui::drawRoundedRect(cr, nextR.x, nextR.y, 34.0, 34.0, 17.0,
-                         ap.colors.colLayer1);
-    ui::drawSymbol(cr, "skip_previous", 20.0, ap.colors.colOnLayer2,
+    p.fillRoundedRect(prevR, ltk::CornerRadii(17.0), ap.colors.colLayer1);
+    p.fillRoundedRect(playR, ltk::CornerRadii(21.0), ap.colors.colPrimary);
+    p.fillRoundedRect(nextR, ltk::CornerRadii(17.0), ap.colors.colLayer1);
+    ui::drawSymbol(p, "skip_previous", 20.0, ap.colors.colOnLayer2,
                    prevR.x + 17.0, prevR.y + 17.0, 0.0);
     bool playing =
         vs.kdeControlPc ? svc.mpris.state().isPlaying : kc.mprisIsPlaying;
-    ui::drawSymbol(cr, playing ? "pause" : "play_arrow", 24.0,
+    ui::drawSymbol(p, playing ? "pause" : "play_arrow", 24.0,
                    ap.colors.colOnPrimary, playR.x + 21.0, playR.y + 21.0, 1.0);
-    ui::drawSymbol(cr, "skip_next", 20.0, ap.colors.colOnLayer2,
+    ui::drawSymbol(p, "skip_next", 20.0, ap.colors.colOnLayer2,
                    nextR.x + 17.0, nextR.y + 17.0, 0.0);
     pushHit(vs, SrHitKind::DialogKdePrev, prevR);
     pushHit(vs, SrHitKind::DialogKdePlayPause, playR);
@@ -1220,23 +1170,23 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     for (int i = 0; i < 3; ++i) {
       int aid = kAnimDialogRowBase + 20 + i;
       Rect ar{body.x + 4.0, sy, body.w - 8.0, 46.0};
-      lui::drawRoundedRect(
-          cr, ar.x, ar.y, ar.w, ar.h, ap.rounding.normal,
+      p.fillRoundedRect(
+          ar, ltk::CornerRadii(ap.rounding.normal),
           stateBg(ap.colors.colLayer2, ap.colors.colLayer2Hover,
                   ap.colors.colLayer2Active, vs.hoverAnims.hover(aid),
                   vs.hoverAnims.press(aid)));
-      ui::drawSymbol(cr, icons[i], 20.0,
+      ui::drawSymbol(p, icons[i], 20.0,
                      kc.hasDevice ? ap.colors.colPrimary : ap.colors.colSubtext,
                      ar.x + 22.0, ar.y + 23.0, 0.0);
       nopts.sizePx = ap.fontSize.small;
       nopts.weight = 600;
-      ui::drawUiText(cr, labels[i], ap.colors.colOnLayer2,
+      ui::drawUiText(p, labels[i], ap.colors.colOnLayer2,
                      Rect{ar.x + 44.0, ar.y + 6.0, ar.w - 76.0, 18.0}, nopts);
       nopts.sizePx = ap.fontSize.smaller;
       nopts.weight = 400;
-      ui::drawUiText(cr, subs[i], ap.colors.colSubtext,
+      ui::drawUiText(p, subs[i], ap.colors.colSubtext,
                      Rect{ar.x + 44.0, ar.y + 23.0, ar.w - 76.0, 18.0}, nopts);
-      ui::drawSymbol(cr, "chevron_right", 18.0, ap.colors.colSubtext,
+      ui::drawSymbol(p, "chevron_right", 18.0, ap.colors.colSubtext,
                      ar.x + ar.w - 18.0, ar.y + 23.0, 0.0);
       pushHit(vs, SrHitKind::DialogKdeAction, ar, i, "", aid);
       sy += 50.0;
@@ -1245,7 +1195,7 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
 
   // Footer separator (omitted on unified Wi-Fi / Bluetooth dialogs) & buttons
   if (!isNetOrBt) {
-    ui::drawDivider(cr, dlg.x, dlg.y + dlg.h - 58.0, dlg.w, false,
+    ui::drawDivider(p, dlg.x, dlg.y + dlg.h - 58.0, dlg.w, false,
                     ap.colors.colOutlineVariant);
   }
   ui::UiTextOptions fopts;
@@ -1263,18 +1213,18 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
     Rect detR{footer.x, footer.y, detW, detH};
     double dhov = vs.hoverAnims.hover(kAnimDialogDetails);
     if (dhov > 0.01) {
-      lui::drawRoundedRect(
-          cr, detR.x, detR.y, detR.w, detR.h, detH * 0.5,
+      p.fillRoundedRect(
+          detR, ltk::CornerRadii(detH * 0.5),
           ap.colors.colLayer3Hover.withAlpha(ap.colors.colLayer3Hover.a *
                                              dhov));
     }
-    ui::drawUiText(cr, detLbl, ap.colors.colPrimary, detR, fopts);
+    ui::drawUiText(p, detLbl, ap.colors.colPrimary, detR, fopts);
     pushHit(vs, SrHitKind::DialogDetails, detR, -1, "", kAnimDialogDetails);
   }
   if (isNetOrBt) {
     double doneW = std::max(
         84.0,
-        ui::measureUiText(cr, "Done", ap.fontFamily.main, ap.fontSize.small, 500)
+        ui::measureUiText(&p, "Done", ap.fontFamily.main, ap.fontSize.small, 500)
                 .x +
             36.0);
     Rect doneR{footer.x + footer.w - doneW, footer.y, doneW, 38.0};
@@ -1282,8 +1232,8 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
                         ap.colors.colPrimaryActive,
                         vs.hoverAnims.hover(kAnimDialogClose),
                         vs.hoverAnims.press(kAnimDialogClose));
-    lui::drawRoundedRect(cr, doneR.x, doneR.y, doneR.w, doneR.h, 19.0, dBg);
-    ui::drawUiText(cr, "Done", ap.colors.colOnPrimary, doneR, fopts);
+    p.fillRoundedRect(doneR, ltk::CornerRadii(19.0), dBg);
+    ui::drawUiText(p, "Done", ap.colors.colOnPrimary, doneR, fopts);
     pushHit(vs, SrHitKind::DialogClose, doneR, -1, "", kAnimDialogClose);
   } else {
     Rect doneR{footer.x + footer.w - 76.0, footer.y, 76.0, 34.0};
@@ -1292,15 +1242,15 @@ void drawActiveDialogContent(cairo_t *cr, const BarServices &svc,
                         ap.colors.colSecondaryContainerActive,
                         vs.hoverAnims.hover(kAnimDialogClose),
                         vs.hoverAnims.press(kAnimDialogClose));
-    lui::drawRoundedRect(cr, doneR.x, doneR.y, doneR.w, doneR.h, 17.0, dBg);
-    ui::drawUiText(cr, "Done", ap.colors.colOnSecondaryContainer, doneR, fopts);
+    p.fillRoundedRect(doneR, ltk::CornerRadii(17.0), dBg);
+    ui::drawUiText(p, "Done", ap.colors.colOnSecondaryContainer, doneR, fopts);
     pushHit(vs, SrHitKind::DialogClose, doneR, -1, "", kAnimDialogClose);
   }
 }
 
-void drawActiveDialog(cairo_t *cr, const BarServices &svc, const Rect &card,
-                      SidebarRightViewState &vs, uint64_t nowMs, double effSx,
-                      double effSy) {
+void drawActiveDialog(ltk::Painter &p, const BarServices &svc, const Rect &card,
+                      SidebarRightViewState &vs, uint64_t nowMs,
+                      double effScale) {
   const auto &ap = svc.cfg.appearance();
   RightDialogKind kind = (vs.activeDialog != RightDialogKind::None)
                              ? vs.activeDialog
@@ -1317,8 +1267,8 @@ void drawActiveDialog(cairo_t *cr, const BarServices &svc, const Rect &card,
   size_t hitsBeforeDialog = vs.hits.size();
 
   // Animated scrim
-  lui::drawRoundedRect(cr, card.x, card.y, card.w, card.h, 19.0,
-                       ap.colors.colScrim.withAlpha(ap.colors.colScrim.a * df));
+  p.fillRoundedRect(card, ltk::CornerRadii(19.0),
+                    ap.colors.colScrim.withAlpha(ap.colors.colScrim.a * df));
   if (vs.activeDialog != RightDialogKind::None)
     pushHit(vs, SrHitKind::DialogScrim, card);
 
@@ -1357,23 +1307,21 @@ void drawActiveDialog(cairo_t *cr, const BarServices &svc, const Rect &card,
   }
   curBg.a = 1.0;
 
-  cairo_save(cr);
+  p.save();
   if (!useMorph) {
     double sc = 0.94 + 0.06 * tSpatial;
-    cairo_translate(cr, dlg.x + dlg.w * 0.5, dlg.y + dlg.h * 0.5);
-    cairo_scale(cr, sc, sc);
-    cairo_translate(cr, -(dlg.x + dlg.w * 0.5), -(dlg.y + dlg.h * 0.5));
+    p.translate(dlg.x + dlg.w * 0.5, dlg.y + dlg.h * 0.5);
+    p.scale(sc, sc);
+    p.translate(-(dlg.x + dlg.w * 0.5), -(dlg.y + dlg.h * 0.5));
   }
 
   double tShadow0 = steadyNowMsF();
-  lui::drawSoftShadow(cr, curRect.x, curRect.y, curRect.w, curRect.h, curR,
-                      ap.colors.colShadow.withAlpha(ap.colors.colShadow.a * t),
-                      14.0, 4.0);
+  p.drawShadow(curRect, ltk::CornerRadii(curR),
+               ap.colors.colShadow.withAlpha(ap.colors.colShadow.a * t), 14.0,
+               4.0);
   vs.dlgShadowMs = steadyNowMsF() - tShadow0;
-  lui::roundedRectPath(cr, curRect.x, curRect.y, curRect.w, curRect.h, curR);
-  lui::setColor(cr, curBg);
-  cairo_fill_preserve(cr);
-  cairo_clip(cr);
+  p.fillRoundedRect(curRect, ltk::CornerRadii(curR), curBg);
+  p.clipRoundedRect(curRect, ltk::CornerRadii(curR));
 
   // Fade out originating tile icon/title ghost over t in [0..0.30]
   if (ghostAlpha > 0.01 && !vs.dialogOriginIcon.empty()) {
@@ -1381,46 +1329,45 @@ void drawActiveDialog(cairo_t *cr, const BarServices &svc, const Rect &card,
     double gcy = curRect.y + curRect.h * 0.5;
     if (curRect.w > 100.0 && !vs.dialogOriginTitle.empty()) {
       if (originWasBright) {
-        lui::drawRoundedRect(
-            cr, curRect.x + 10.0, gcy - 18.0, 36.0, 36.0, 18.0,
-            vs.dialogOriginColor.withAlpha(ghostAlpha));
+        p.fillRoundedRect(Rect{curRect.x + 10.0, gcy - 18.0, 36.0, 36.0},
+                          ltk::CornerRadii(18.0),
+                          vs.dialogOriginColor.withAlpha(ghostAlpha));
       }
       Color icoCol =
           originWasBright ? ap.colors.colOnPrimary : ap.colors.colOnLayer2;
-      ui::drawSymbol(cr, vs.dialogOriginIcon, 22.0,
+      ui::drawSymbol(p, vs.dialogOriginIcon, 22.0,
                      icoCol.withAlpha(ghostAlpha), curRect.x + 28.0, gcy, 1.0);
       ui::UiTextOptions go;
       go.family = ap.fontFamily.main;
       go.sizePx = ap.fontSize.smallie;
       go.weight = 600;
       go.alpha = ghostAlpha;
-      ui::drawUiText(cr, vs.dialogOriginTitle, ap.colors.colOnLayer2,
+      ui::drawUiText(p, vs.dialogOriginTitle, ap.colors.colOnLayer2,
                      Rect{curRect.x + 56.0, curRect.y,
                           std::max(10.0, curRect.w - 68.0), curRect.h},
                      go);
     } else {
       if (originWasBright) {
-        lui::drawRoundedRect(
-            cr, gcx - 18.0, gcy - 18.0, 36.0, 36.0, 18.0,
-            vs.dialogOriginColor.withAlpha(ghostAlpha));
+        p.fillRoundedRect(Rect{gcx - 18.0, gcy - 18.0, 36.0, 36.0},
+                          ltk::CornerRadii(18.0),
+                          vs.dialogOriginColor.withAlpha(ghostAlpha));
       }
       Color icoCol =
           originWasBright ? ap.colors.colOnPrimary : ap.colors.colOnLayer2;
-      ui::drawSymbol(cr, vs.dialogOriginIcon, 24.0,
+      ui::drawSymbol(p, vs.dialogOriginIcon, 24.0,
                      icoCol.withAlpha(ghostAlpha), gcx, gcy, 1.0);
     }
   }
 
   // Transform & fade dialog body scaled to fit cleanly inside curRect
-  cairo_save(cr);
+  p.save();
   if (useMorph) {
     double fitSc = std::min(curRect.w / std::max(1.0, dlg.w),
                             curRect.h / std::max(1.0, dlg.h));
     double sc = std::clamp(fitSc, 0.45, 1.0);
-    cairo_translate(cr, curRect.x + curRect.w * 0.5,
-                    curRect.y + curRect.h * 0.5);
-    cairo_scale(cr, sc, sc);
-    cairo_translate(cr, -(dlg.x + dlg.w * 0.5), -(dlg.y + dlg.h * 0.5));
+    p.translate(curRect.x + curRect.w * 0.5, curRect.y + curRect.h * 0.5);
+    p.scale(sc, sc);
+    p.translate(-(dlg.x + dlg.w * 0.5), -(dlg.y + dlg.h * 0.5));
   }
 
   bool useContentCache =
@@ -1428,34 +1375,50 @@ void drawActiveDialog(cairo_t *cr, const BarServices &svc, const Rect &card,
   if (useContentCache) {
     double tPush0 = steadyNowMsF();
     vs.dlgPushGroupMs = 0.0;
-    if (contentAlpha > 0.001 &&
-        ensureCachedSurface(vs.dialogContentCache, dlg.w, dlg.h, effSx,
-                            effSy)) {
+    int logW = std::max(1, static_cast<int>(std::ceil(dlg.w)));
+    int logH = std::max(1, static_cast<int>(std::ceil(dlg.h)));
+    int reqW = std::max(1, static_cast<int>(std::ceil(logW * effScale)));
+    int reqH = std::max(1, static_cast<int>(std::ceil(logH * effScale)));
+    if (contentAlpha > 0.001) {
       uint64_t key =
-          computeDialogContentKey(svc, dlg, kind, effSx, effSy, vs, nowMs);
-      if (!vs.dialogContentCache.valid || vs.dialogContentCacheKey != key) {
+          computeDialogContentKey(svc, dlg, kind, effScale, vs, nowMs);
+      bool cacheOk = vs.dialogContentCache.valid &&
+                     vs.dialogContentCache.image.valid() &&
+                     vs.dialogContentCacheKey == key &&
+                     vs.dialogContentCache.pixW == reqW &&
+                     vs.dialogContentCache.pixH == reqH &&
+                     std::abs(vs.dialogContentCache.scale - effScale) < 1e-4;
+      if (!cacheOk) {
         size_t hitsStart = vs.hits.size();
-        cairo_t *dcr = cairo_create(vs.dialogContentCache.surface);
-        cairo_set_operator(dcr, CAIRO_OPERATOR_CLEAR);
-        cairo_paint(dcr);
-        cairo_set_operator(dcr, CAIRO_OPERATOR_OVER);
-        cairo_translate(dcr, -dlg.x, -dlg.y);
-        drawActiveDialogContent(dcr, svc, dlg, kind, vs, nowMs, true);
-        cairo_destroy(dcr);
-        cairo_surface_flush(vs.dialogContentCache.surface);
-        vs.dialogContentHits.assign(vs.hits.begin() +
-                                        static_cast<ptrdiff_t>(hitsStart),
-                                    vs.hits.end());
-        vs.dialogContentCacheKey = key;
-        vs.dialogContentCache.valid = true;
+        ltk::Painter dp = ltk::Painter::createOffscreen(logW, logH, effScale);
+        if (dp.valid()) {
+          dp.clear();
+          dp.translate(-dlg.x, -dlg.y);
+          drawActiveDialogContent(dp, svc, dlg, kind, vs, nowMs, true);
+          vs.dialogContentCache.image = dp.snapshotImage();
+          vs.dialogContentCache.pixW = reqW;
+          vs.dialogContentCache.pixH = reqH;
+          vs.dialogContentCache.scale = effScale;
+          vs.dialogContentCache.logicalW = logW;
+          vs.dialogContentCache.logicalH = logH;
+          vs.dialogContentHits.assign(vs.hits.begin() +
+                                          static_cast<ptrdiff_t>(hitsStart),
+                                      vs.hits.end());
+          vs.dialogContentCacheKey = key;
+          vs.dialogContentCache.valid = vs.dialogContentCache.image.valid();
+        }
       } else {
         vs.hits.insert(vs.hits.end(), vs.dialogContentHits.begin(),
                        vs.dialogContentHits.end());
       }
       double tPop0 = steadyNowMsF();
       vs.dlgContentMs = tPop0 - tPush0;
-      cairo_set_source_surface(cr, vs.dialogContentCache.surface, dlg.x, dlg.y);
-      cairo_paint_with_alpha(cr, contentAlpha);
+      if (vs.dialogContentCache.image.valid()) {
+        p.drawImage(vs.dialogContentCache.image,
+                    Rect{dlg.x, dlg.y, static_cast<double>(logW),
+                         static_cast<double>(logH)},
+                    ltk::ImageFit::Fill, ltk::CornerRadii(0.0), contentAlpha);
+      }
       if (kind == RightDialogKind::Wifi || kind == RightDialogKind::Bluetooth) {
         bool isWifi = (kind == RightDialogKind::Wifi);
         bool radioOn = isWifi ? svc.network.state().wifiEnabled
@@ -1467,7 +1430,7 @@ void drawActiveDialog(cairo_t *cr, const BarServices &svc, const Rect &card,
                       (svc.bluetooth.state().discovering ||
                        !svc.bluetooth.state().busyDevicePath.empty()));
         double barW = dlg.w * 0.56;
-        drawIndeterminateProgressBar(cr, ap, dlg.x + (dlg.w - barW) * 0.5,
+        drawIndeterminateProgressBar(p, ap, dlg.x + (dlg.w - barW) * 0.5,
                                      dlg.y + 76.0, barW, busyOrScan, nowMs,
                                      contentAlpha);
       }
@@ -1479,23 +1442,20 @@ void drawActiveDialog(cairo_t *cr, const BarServices &svc, const Rect &card,
   } else {
     double tPush0 = steadyNowMsF();
     if (contentAlpha < 0.999)
-      cairo_push_group(cr);
+      p.beginLayer();
     double tContent0 = steadyNowMsF();
     vs.dlgPushGroupMs = tContent0 - tPush0;
-    drawActiveDialogContent(cr, svc, dlg, kind, vs, nowMs, false);
+    drawActiveDialogContent(p, svc, dlg, kind, vs, nowMs, false);
     double tPop0 = steadyNowMsF();
     vs.dlgContentMs = tPop0 - tContent0;
-    if (contentAlpha < 0.999) {
-      cairo_pop_group_to_source(cr);
-      cairo_paint_with_alpha(cr, contentAlpha);
-    }
+    if (contentAlpha < 0.999)
+      p.endLayer(contentAlpha);
     vs.dlgPopPaintMs = steadyNowMsF() - tPop0;
   }
-  cairo_restore(cr); // content transform/alpha
-  cairo_restore(cr); // clip
-  lui::drawRoundedRect(cr, curRect.x, curRect.y, curRect.w, curRect.h, curR,
-                       Color{0, 0, 0, 0},
-                       ap.colors.colLayer0Border.withAlpha(t), 1.0);
+  p.restore(); // content transform/alpha
+  p.restore(); // clip
+  p.strokeRoundedRect(curRect, ltk::CornerRadii(curR),
+                      ap.colors.colLayer0Border.withAlpha(t), 1.0);
   if (vs.activeDialog == RightDialogKind::None)
     vs.hits.resize(hitsBeforeDialog);
 }

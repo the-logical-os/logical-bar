@@ -4,10 +4,7 @@
 
 #include "ui/BarPrimitives.hpp"
 
-#include <logical-ui/LogicalUI.hpp>
-
 #include <algorithm>
-#include <cairo/cairo.h>
 #include <cmath>
 #include <cstdint>
 #include <ctime>
@@ -101,35 +98,31 @@ std::string formatLapDelta(int64_t deltaCs);
 std::string formatMonthYear(int year, int month0);
 int daysInMonth(int year, int month0);
 int weekdayMondayZero(int year, int month0, int day);
-void drawSwitchRow(cairo_t *cr, const AppearancePalette &ap, const Rect &r,
+void drawSwitchRow(ltk::Painter &p, const AppearancePalette &ap, const Rect &r,
                    const std::string &icon, const std::string &label,
                    bool checked, double hov, double press);
 
 // SidebarRightNotifications.cpp
-void roundedRectCornersPath(cairo_t *cr, double x, double y, double w, double h,
-                            double rTL, double rTR, double rBR, double rBL);
-void drawRoundedThumbnail(cairo_t *cr, cairo_surface_t *surf, const Rect &r,
+void drawRoundedThumbnail(ltk::Painter &p, const ltk::Image &img, const Rect &r,
                           double radius, double alpha);
-void drawCenterNotifications(cairo_t *cr, const BarServices &svc,
+void drawCenterNotifications(ltk::Painter &p, const BarServices &svc,
                              const Rect &area, SidebarRightViewState &vs,
                              double opacity, uint64_t nowMs);
 
 // SidebarRightBottom.cpp
-void drawBottomWidgetGroup(cairo_t *cr, const BarServices &svc,
-                           const Rect &area, SidebarRightViewState &vs);
+void drawBottomWidgetGroup(ltk::Painter &p, const BarServices &svc,
+                           const Rect &area, SidebarRightViewState &vs,
+                           double effScale);
 
 // SidebarRightDialogs.cpp
-void getEffectiveScale(cairo_t *cr, double &sx, double &sy);
-bool ensureCachedSurface(CachedCairoSurface &cache, double logicalW,
-                         double logicalH, double sx, double sy);
 uint64_t computeBackdropKey(const BarServices &svc, int winW, int winH,
-                            double effSx, double effSy,
+                            double effScale,
                             const SidebarRightViewState &vs);
-void drawIndeterminateProgressBar(cairo_t *cr, const AppearancePalette &ap,
+void drawIndeterminateProgressBar(ltk::Painter &p, const AppearancePalette &ap,
                                   double x, double y, double w, bool active,
                                   uint64_t nowMs, double alpha = 1.0);
-void drawActiveDialog(cairo_t *cr, const BarServices &svc, const Rect &card,
-                      SidebarRightViewState &vs, uint64_t nowMs, double effSx,
-                      double effSy);
+void drawActiveDialog(ltk::Painter &p, const BarServices &svc, const Rect &card,
+                      SidebarRightViewState &vs, uint64_t nowMs,
+                      double effScale);
 
 } // namespace lbar::sr::detail

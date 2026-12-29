@@ -3,9 +3,9 @@
 #include "bar/BarState.hpp"
 #include "core/Types.hpp"
 #include "ui/BarPrimitives.hpp"
-#include "wayland/WaylandApp.hpp"
 
-#include <cairo/cairo.h>
+#include <logical-toolkit/SurfaceHost.hpp>
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -27,8 +27,8 @@ struct MediaHitZone {
 };
 
 struct CoverArtCacheEntry {
-  cairo_surface_t *art = nullptr;
-  cairo_surface_t *blurred = nullptr;
+  ltk::Image art;
+  ltk::Image blurred;
   Color dominant{0.26, 0.27, 0.35, 1.0};
   bool loaded = false;
 };
@@ -65,7 +65,7 @@ struct MediaControlsViewState {
   void clearArtCache();
 };
 
-void renderMediaControls(cairo_t *cr, const BarServices &svc, int winW,
+void renderMediaControls(ltk::Painter &p, const BarServices &svc, int winW,
                          int winH, MediaControlsViewState &vs,
                          uint64_t nowMs = 0);
 
@@ -74,16 +74,17 @@ MediaHitZone hitTestMediaControls(const MediaControlsViewState &vs, double x,
 
 class MediaControls {
 public:
-  MediaControls(WaylandApp &wl, BarServices &svc);
+  MediaControls(ltk::wayland::AppLoop &wl, BarServices &svc);
   ~MediaControls();
 
-  void setOutput(OutputInfo *out) {
+  void setOutput(ltk::wayland::OutputInfo *out) {
     if (output_ == out)
       return;
     output_ = out;
     if (open_ && surface_.isCreated())
       close();
   }
+  void setTheme(const ltk::Theme &theme) { host_.setTheme(theme); }
   void open(double anchorCenterX = -1.0);
   void close();
   void toggle(double anchorCenterX = -1.0);
@@ -101,16 +102,19 @@ public:
 private:
   void ensureArtLoaded(const MprisState &p);
   void updateSurfaceGeometry();
-  void render(cairo_t *cr, int w, int h);
+  void render(ltk::Painter &p, int w, int h);
   void handleMotion(double x, double y);
   void handleLeave();
   void handleButton(uint32_t btn, bool pressed, double x, double y);
   void handleKey(uint32_t keysym, uint32_t mods, const std::string &utf8);
 
-  WaylandApp &wl_;
+  ltk::wayland::AppLoop &wl_;
   BarServices &svc_;
-  OutputInfo *output_ = nullptr;
-  LayerSurface surface_;
+  ltk::wayland::OutputInfo *output_ = nullptr;
+  ltk::wayland::LayerSurface surface_;
+  ltk::SurfaceHost host_;
+  ltk::wayland::CursorKind desiredCursor_ = ltk::wayland::CursorKind::Default;
+  bool pointerInside_ = false;
   MediaControlsViewState vs_{};
 
   SpringValue openAnim_{1.0};

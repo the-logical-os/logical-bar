@@ -2,7 +2,6 @@
 
 #include "core/Types.hpp"
 
-#include <cairo/cairo.h>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -51,39 +50,55 @@ struct UiTextOptions {
   double alpha = 1.0;
 };
 
-Vec2 measureUiText(cairo_t *cr, const std::string &text,
+Vec2 measureUiText(const ltk::Painter *p, const std::string &text,
                    const std::string &family, double sizePx, int weight = 450,
                    int widthAxis = 100);
 Vec2 measureUiTextWrapped(const std::string &text, const std::string &family,
                           double sizePx, double maxWidth, int weight = 450);
 
-void drawUiText(cairo_t *cr, const std::string &text, const Color &color,
+void drawUiText(ltk::Painter &p, const std::string &text, const Color &color,
                 const Rect &box, const UiTextOptions &opts);
 
 // Draws Material Symbols Rounded ligature centered at (cx, cy) with exact
 // FILL, opsz, and wght variable axes matching MaterialSymbol.qml.
-void drawSymbol(cairo_t *cr, const std::string &name, double iconSizePx,
+void drawSymbol(ltk::Painter &p, const std::string &name, double iconSizePx,
                 const Color &color, double cx, double cy, double fill = 0.0,
                 int weightOverride = -1, double rotationRad = 0.0);
 
-void drawRoundedRectCorners(cairo_t *cr, double x, double y, double w, double h,
-                            double rTL, double rTR, double rBR, double rBL,
-                            const Color &fill,
+void drawRoundedRectCorners(ltk::Painter &p, double x, double y, double w,
+                            double h, double rTL, double rTR, double rBR,
+                            double rBL, const Color &fill,
                             const Color &border = Color{0, 0, 0, 0},
                             double borderWidth = 0.0);
 
+void drawDashedRoundedRect(ltk::Painter &p, const Rect &r, double radius,
+                           const Color &fill, const Color &stroke,
+                           double lineWidth = 1.0, double dashLen = 3.5,
+                           double gapLen = 3.0);
+
 // Exact RoundCorner.qml concave decorator wedge
-void drawRoundCorner(cairo_t *cr, double x, double y, double size,
+void drawRoundCorner(ltk::Painter &p, double x, double y, double size,
                      CornerKind kind, const Color &color);
 
 // Expressive Material 3 shapes matching MaterialShape.qml / material-shapes.js
-enum class MaterialShapeKind { Ghostish, PixelCircle, Cookie7Sided, Clover4Leaf };
-void drawMaterialShape(cairo_t *cr, MaterialShapeKind kind, double cx,
+enum class MaterialShapeKind {
+  Ghostish,
+  PixelCircle,
+  Cookie7Sided,
+  Clover4Leaf
+};
+void drawMaterialShape(ltk::Painter &p, MaterialShapeKind kind, double cx,
                        double cy, double size, const Color &fill,
                        double rotationRad = 0.0);
 
+void drawExpressiveLoadingIndicator(ltk::Painter &p, double cx, double cy,
+                                    double radius, uint64_t nowMs,
+                                    const Color &containerColor,
+                                    const Color &shapeColor,
+                                    double alpha = 1.0);
+
 // Exact ClippedFilledCircularProgress.qml (pie arc with punched-out icon mask)
-void drawClippedFilledCircularProgress(cairo_t *cr, double cx, double cy,
+void drawClippedFilledCircularProgress(ltk::Painter &p, double cx, double cy,
                                        double size, double lineWidth,
                                        double value, const Color &colPrimary,
                                        const Color &colSecondary,
@@ -92,14 +107,14 @@ void drawClippedFilledCircularProgress(cairo_t *cr, double cx, double cy,
                                        bool accountForLightBleeding = true);
 
 // Exact ClippedProgressBar.qml (OneUI 7 battery pill with punched-out bolt + %)
-void drawClippedProgressBar(cairo_t *cr, double x, double y, double w, double h,
-                            double value, const Color &highlightColor,
+void drawClippedProgressBar(ltk::Painter &p, double x, double y, double w,
+                            double h, double value, const Color &highlightColor,
                             const Color &trackColor, const std::string &text,
                             bool showBolt, const std::string &fontFamily,
                             const std::string &iconFontFamily);
 
 // Ring progress for PomodoroTimer.qml
-void drawCircularProgress(cairo_t *cr, double cx, double cy, double size,
+void drawCircularProgress(ltk::Painter &p, double cx, double cy, double size,
                           double lineWidth, double value,
                           const Color &colPrimary, const Color &colTrack);
 
@@ -123,28 +138,29 @@ struct M3SliderProps {
   std::vector<double> dividers;
   double alpha = 1.0;
 };
-void drawM3Slider(cairo_t *cr, const AppearancePalette &ap,
+void drawM3Slider(ltk::Painter &p, const AppearancePalette &ap,
                   const M3SliderProps &props);
 
 // Exact StyledPopup card (shadow + m3surfaceContainer + 1px colLayer0Border)
-void drawPopupCard(cairo_t *cr, const AppearancePalette &ap, const Rect &rect,
-                   double radius, const Color &bg, double alpha = 1.0);
+void drawPopupCard(ltk::Painter &p, const AppearancePalette &ap,
+                   const Rect &rect, double radius, const Color &bg,
+                   double alpha = 1.0);
 
-void drawStyledTooltip(cairo_t *cr, const AppearancePalette &ap,
+void drawStyledTooltip(ltk::Painter &p, const AppearancePalette &ap,
                        const std::string &text, double anchorCenterX,
                        double anchorY, bool belowAnchor, double maxWidth,
                        double alpha = 1.0);
 
-void drawPopupHeaderRow(cairo_t *cr, const AppearancePalette &ap, double x,
+void drawPopupHeaderRow(ltk::Painter &p, const AppearancePalette &ap, double x,
                         double y, double h, const std::string &icon,
                         const std::string &label);
 
-void drawPopupValueRow(cairo_t *cr, const AppearancePalette &ap, double x,
+void drawPopupValueRow(ltk::Painter &p, const AppearancePalette &ap, double x,
                        double y, double w, double h, const std::string &icon,
                        const std::string &label, const std::string &value);
 
 // Flat pill button matching RippleButton.qml
-void drawRippleButton(cairo_t *cr, const Rect &rect, double radius,
+void drawRippleButton(ltk::Painter &p, const Rect &rect, double radius,
                       const Color &bg, const Color &hoverBg,
                       const Color &activeBg, double hover, double press,
                       double alpha = 1.0);
@@ -154,7 +170,7 @@ struct TabBarItem {
   std::string icon;
   std::string label;
 };
-void drawToolbarTabBar(cairo_t *cr, const AppearancePalette &ap,
+void drawToolbarTabBar(ltk::Painter &p, const AppearancePalette &ap,
                        const Rect &barRect,
                        const std::vector<TabBarItem> &items,
                        const std::vector<Rect> &itemRects, double indicatorX,
@@ -162,7 +178,7 @@ void drawToolbarTabBar(cairo_t *cr, const AppearancePalette &ap,
                        const std::vector<double> &hovers, double alpha = 1.0);
 
 // Animated underline tab bar matching SecondaryTabBar.qml
-void drawSecondaryTabBar(cairo_t *cr, const AppearancePalette &ap,
+void drawSecondaryTabBar(ltk::Painter &p, const AppearancePalette &ap,
                          const Rect &barRect,
                          const std::vector<TabBarItem> &items,
                          double indicatorIdx1, double indicatorIdx2,
@@ -170,10 +186,10 @@ void drawSecondaryTabBar(cairo_t *cr, const AppearancePalette &ap,
                          double alpha = 1.0);
 
 // Crisp horizontal/vertical divider
-void drawDivider(cairo_t *cr, double x, double y, double len, bool vertical,
+void drawDivider(ltk::Painter &p, double x, double y, double len, bool vertical,
                  const Color &color);
 
-// Clear internal Pango cache
+// Clear internal Painter caches
 void clearPrimitiveCaches();
 
 } // namespace lbar::ui

@@ -1,7 +1,6 @@
 #include "osd/OnScreenDisplay.hpp"
 
 #include "ui/BarPrimitives.hpp"
-#include "wayland/WlrLayerShellProtocol.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +17,7 @@ constexpr int32_t kSurfaceW = kOsdWidth + kElevationMargin * 2;
 constexpr int32_t kSurfaceH = kPillHeight + kElevationMargin * 2;
 } // namespace
 
-void renderOsd(cairo_t *cr, const BarServices &svc, int winW, int winH,
+void renderOsd(ltk::Painter &p, const BarServices &svc, int winW, int winH,
                const OsdViewState &vs) {
   double open = std::clamp(vs.openFrac, 0.0, 1.0);
   if (open <= 0.005)
@@ -27,11 +26,11 @@ void renderOsd(cairo_t *cr, const BarServices &svc, int winW, int winH,
   const auto &cfg = svc.cfg.config();
   const auto &ap = svc.cfg.appearance();
 
-  cairo_save(cr);
+  p.save();
   double slideY = (1.0 - vs.openSpatial) * (cfg.bottom ? 8.0 : -8.0);
-  cairo_translate(cr, 0.0, slideY);
+  p.translate(0.0, slideY);
   if (open < 0.999)
-    cairo_push_group(cr);
+    p.beginLayer();
 
   double pillW = std::min(static_cast<double>(kOsdWidth),
                           std::max(120.0, static_cast<double>(winW) -
@@ -42,11 +41,12 @@ void renderOsd(cairo_t *cr, const BarServices &svc, int winW, int winH,
   double px = (static_cast<double>(winW) - pillW) * 0.5;
   double py = (static_cast<double>(winH) - pillH) * 0.5;
   double rad = pillH * 0.5;
+  Rect pillRect{px, py, pillW, pillH};
 
-  lui::drawSoftShadow(cr, px, py, pillW, pillH, rad, ap.colors.colShadow, 10.0,
-                      2.0);
-  lui::drawRoundedRect(cr, px, py, pillW, pillH, rad, ap.colors.colLayer0,
-                       ap.colors.colLayer0Border, 1.0);
+  p.drawShadow(pillRect, ltk::CornerRadii(rad), ap.colors.colShadow, 10.0, 2.0);
+  p.fillRoundedRect(pillRect, ltk::CornerRadii(rad), ap.colors.colLayer0);
+  p.strokeRoundedRect(pillRect, ltk::CornerRadii(rad),
+                      ap.colors.colLayer0Border, 1.0);
 
   // Left icon box (30x30 with leftPad=10)
   double iconBoxX = px + 10.0;
@@ -73,7 +73,7 @@ void renderOsd(cairo_t *cr, const BarServices &svc, int winW, int winH,
     label = "Volume";
     iconSize = 28.0;
   }
-  ui::drawSymbol(cr, iconName, iconSize, ap.colors.colOnLayer0, icx, icy, 0.0,
+  ui::drawSymbol(p, iconName, iconSize, ap.colors.colOnLayer0, icx, icy, 0.0,
                  -1, rotRad);
 
   // Right column (spacing=10 from icon, rightPad=20)
@@ -85,20 +85,20 @@ void renderOsd(cairo_t *cr, const BarServices &svc, int winW, int winH,
   double colTop = py + (pillH - (textH + gapY + barH)) * 0.5;
 
   // Name left, integer value right (aligned with bar curve inset barH/2)
-  std::string valStr =
-      std::to_string(static_cast<int>(std::round(std::clamp(vs.value, 0.0, 1.5) * 100.0)));
+  std::string valStr = std::to_string(
+      static_cast<int>(std::round(std::clamp(vs.value, 0.0, 1.5) * 100.0)));
   ui::UiTextOptions nopts;
   nopts.family = ap.fontFamily.main;
   nopts.sizePx = ap.fontSize.small;
   nopts.weight = 450;
   nopts.align = ui::Align::Left;
   nopts.elideRight = true;
-  ui::drawUiText(cr, label, ap.colors.colOnLayer0,
+  ui::drawUiText(p, label, ap.colors.colOnLayer0,
                  Rect{colX + 2.0, colTop, std::max(10.0, colW - 34.0), textH},
                  nopts);
   nopts.align = ui::Align::Right;
   nopts.elideRight = false;
-  ui::drawUiText(cr, valStr, ap.colors.colOnLayer0,
+  ui::drawUiText(p, valStr, ap.colors.colOnLayer0,
                  Rect{colX + colW - 34.0, colTop, 32.0, textH}, nopts);
 
   // StyledProgressBar (4px tall, 4px gap, 4x4 stop dot)
@@ -108,34 +108,49 @@ void renderOsd(cairo_t *cr, const BarServices &svc, int winW, int winH,
   double barGap = 4.0;
   double fillW = norm * colW;
   if (fillW > 0.5) {
-    lui::drawRoundedRect(cr, colX, barY, fillW, barH, barH * 0.5,
-                         ap.colors.colPrimary);
+    p.fillRoundedRect(Rect{colX, barY, fillW, barH},
+                      ltk::CornerRadii(barH * 0.5), ap.colors.colPrimary);
   }
   double trackW = (1.0 - norm) * colW - barGap;
   if (trackW > 0.5) {
-    lui::drawRoundedRect(cr, colX + colW - trackW, barY, trackW, barH,
-                         barH * 0.5, ap.m3.m3secondaryContainer);
+    p.fillRoundedRect(Rect{colX + colW - trackW, barY, trackW, barH},
+                      ltk::CornerRadii(barH * 0.5),
+                      ap.m3.m3secondaryContainer);
   }
-  lui::drawRoundedRect(cr, colX + colW - barGap, barY, barGap, barH,
-                       barH * 0.5, ap.colors.colPrimary);
+  p.fillRoundedRect(Rect{colX + colW - barGap, barY, barGap, barH},
+                    ltk::CornerRadii(barH * 0.5), ap.colors.colPrimary);
 
-  if (open < 0.999) {
-    cairo_pop_group_to_source(cr);
-    cairo_paint_with_alpha(cr, open);
-  }
-  cairo_restore(cr);
+  if (open < 0.999)
+    p.endLayer(open);
+  p.restore();
 }
 
-OnScreenDisplay::OnScreenDisplay(WaylandApp &wl, BarServices &svc)
-    : wl_(wl), svc_(svc), surface_(wl) {
-  surface_.onRender = [this](cairo_t *cr, int w, int h) { render(cr, w, h); };
+OnScreenDisplay::OnScreenDisplay(ltk::wayland::AppLoop &wl, BarServices &svc)
+    : wl_(wl), svc_(svc), surface_(wl), host_(wl, surface_, svc.cfg.theme()) {
+  host_.setBuild([this](ltk::UiContext &ui) {
+    if (!surface_.isCreated())
+      return;
+    vs_.openSpatial = ui.animateFrom("open_" + std::to_string(openGen_), 0.0,
+                                     1.0, motion::spatialFast());
+    vs_.openFrac = showing_ ? 1.0 : std::clamp(vs_.openSpatial, 0.0, 1.0);
+    vs_.displayValue =
+        ui.animateFrom("val_" + std::to_string(valGen_), vs_.value, vs_.value,
+                       motion::spatialDefault());
+    ui.canvas(
+        ltk::SizeSpec::Fill(), ltk::SizeSpec::Fill(),
+        [this](ltk::Painter &p, ltk::Rect r) {
+          renderOsd(p, svc_, static_cast<int>(std::round(r.w)),
+                    static_cast<int>(std::round(r.h)), vs_);
+        },
+        "osd_canvas");
+  });
   surface_.onPointerEnter = [this](double, double) { hide(); };
-  surface_.onConfigured = [this](int, int) { surface_.requestFrame(); };
+  surface_.onConfigured = [this](int, int) { host_.requestRedraw(); };
 }
 
 OnScreenDisplay::~OnScreenDisplay() { surface_.destroy(); }
 
-void OnScreenDisplay::syncTargetFromServices(bool snapValue) {
+void OnScreenDisplay::syncTargetFromServices() {
   double val = 0.0;
   double from = 0.0;
   bool muted = false;
@@ -153,12 +168,6 @@ void OnScreenDisplay::syncTargetFromServices(bool snapValue) {
   vs_.from = from;
   vs_.muted = muted;
   vs_.tempActive = tempActive;
-  if (snapValue) {
-    displayValueAnim_.setImmediate(val);
-    vs_.displayValue = val;
-  } else {
-    displayValueAnim_.animateTo(val, motion::spatialDefault(), steadyNowMs());
-  }
 }
 
 void OnScreenDisplay::applyConfig() {
@@ -173,14 +182,14 @@ void OnScreenDisplay::applyConfig() {
   lastBottom_ = bottom;
   lastCornerStyle_ = cfg.cornerStyle;
   lastBarOpen_ = svc_.state.barOpen;
-  uint32_t anchor = bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
-                           : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP;
+  ltk::wayland::Anchor anchor =
+      bottom ? ltk::wayland::Anchor::Bottom : ltk::wayland::Anchor::Top;
   int32_t edgeMargin = svc_.cfg.appearance().sizes.panelMarginFromBar(
       svc_.state.barOpen, cfg.cornerStyle, kElevationMargin);
   surface_.setAnchor(anchor);
   surface_.setExclusiveZone(-1);
   surface_.setMargins(bottom ? 0 : edgeMargin, 0, bottom ? edgeMargin : 0, 0);
-  surface_.commitState();
+  surface_.commit();
   requestRedraw();
 }
 
@@ -194,7 +203,11 @@ void OnScreenDisplay::show(OsdKind kind, const std::string &protectionMsg) {
   bool kindChanged = (!showing_ || vs_.kind != kind);
   vs_.kind = kind;
   vs_.protectionMessage = protectionMsg;
-  syncTargetFromServices(kindChanged);
+  syncTargetFromServices();
+  if (kindChanged) {
+    ++valGen_;
+    vs_.displayValue = vs_.value;
+  }
 
   const auto &cfg = svc_.cfg.config();
   bool bottom = cfg.bottom;
@@ -209,15 +222,22 @@ void OnScreenDisplay::show(OsdKind kind, const std::string &protectionMsg) {
 
   bool wasVisible = surface_.isCreated();
   if (!wasVisible) {
-    uint32_t anchor = bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
-                             : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP;
+    ltk::wayland::LayerSurfaceConfig lcfg;
+    lcfg.output = output_->output;
+    lcfg.layer = ltk::wayland::Layer::Overlay;
+    lcfg.anchor =
+        bottom ? ltk::wayland::Anchor::Bottom : ltk::wayland::Anchor::Top;
+    lcfg.width = kSurfaceW;
+    lcfg.height = kSurfaceH;
+    lcfg.ns = "quickshell:onScreenDisplay";
+    lcfg.keyboard = ltk::wayland::KeyboardInteractivity::None;
+    lcfg.exclusiveZone = -1;
     int32_t edgeMargin = svc_.cfg.appearance().sizes.panelMarginFromBar(
         svc_.state.barOpen, cfg.cornerStyle, kElevationMargin);
-    surface_.create(output_->output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, anchor,
-                    kSurfaceW, kSurfaceH, "quickshell:onScreenDisplay",
-                    ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE, -1,
-                    bottom ? 0 : edgeMargin, 0, bottom ? edgeMargin : 0, 0);
-    openAnim_.animateFromTo(0.0, 1.0, motion::spatialFast(), now);
+    lcfg.marginTop = bottom ? 0 : edgeMargin;
+    lcfg.marginBottom = bottom ? edgeMargin : 0;
+    surface_.create(lcfg);
+    ++openGen_;
     vs_.openFrac = 1.0;
     vs_.openSpatial = 0.0;
   }
@@ -233,7 +253,6 @@ void OnScreenDisplay::hide() {
     return;
   showing_ = false;
   hideAtMs_ = 0;
-  openAnim_.setImmediate(0.0);
   vs_.openFrac = 0.0;
   // Destroy immediately so Hyprland plays its native fade without crossing ignore_alpha=0.79 slowly in Cairo
   surface_.destroy();
@@ -242,7 +261,6 @@ void OnScreenDisplay::hide() {
 void OnScreenDisplay::hideImmediate() {
   showing_ = false;
   hideAtMs_ = 0;
-  openAnim_.setImmediate(0.0);
   vs_.openFrac = 0.0;
   surface_.destroy();
 }
@@ -253,25 +271,12 @@ void OnScreenDisplay::tick(uint64_t nowMs) {
 
   if (showing_ && hideAtMs_ > 0 && nowMs >= hideAtMs_) {
     hide();
-    return;
   }
-
-  bool dirty = false;
-  dirty |= openAnim_.update(nowMs);
-  dirty |= displayValueAnim_.update(nowMs);
-  vs_.openSpatial = openAnim_.value();
-  vs_.openFrac = showing_ ? 1.0 : std::clamp(openAnim_.value(), 0.0, 1.0);
-  vs_.displayValue = displayValueAnim_.value();
-
-  if (dirty)
-    requestRedraw();
 }
 
 uint64_t OnScreenDisplay::nextWakeupMs(uint64_t nowMs) const {
   if (!surface_.isCreated())
     return std::numeric_limits<uint64_t>::max();
-  if (openAnim_.running() || displayValueAnim_.running())
-    return surface_.isFramePending() ? 50 : 0;
   if (showing_ && hideAtMs_ > 0) {
     return (hideAtMs_ <= nowMs) ? 0 : (hideAtMs_ - nowMs);
   }
@@ -280,11 +285,7 @@ uint64_t OnScreenDisplay::nextWakeupMs(uint64_t nowMs) const {
 
 void OnScreenDisplay::requestRedraw() {
   if (surface_.isCreated())
-    surface_.requestFrame();
-}
-
-void OnScreenDisplay::render(cairo_t *cr, int w, int h) {
-  renderOsd(cr, svc_, w, h, vs_);
+    host_.requestRedraw();
 }
 
 } // namespace lbar::osd

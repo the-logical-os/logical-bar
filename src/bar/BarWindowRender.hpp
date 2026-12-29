@@ -3,7 +3,6 @@
 #include "bar/BarState.hpp"
 #include "ui/BarPrimitives.hpp"
 
-#include <cairo/cairo.h>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -191,12 +190,13 @@ struct BarLayoutMetrics {
   std::vector<BarWidgetPlacement> placements;
 };
 
-BarLayoutMetrics computeBarLayout(cairo_t *cr, BarServices &svc,
+BarLayoutMetrics computeBarLayout(const ltk::Painter *p, BarServices &svc,
                                   const std::string &monitorName, int winW,
                                   int winH, const BarAnimSnapshot &anim);
 
-void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
-               int winW, int winH, const BarAnimSnapshot &anim,
+void renderBar(ltk::Painter &p, BarServices &svc,
+               const std::string &monitorName, int winW, int winH,
+               const BarAnimSnapshot &anim,
                BarLayoutMetrics *outLayout = nullptr);
 
 BarHitResult hitTestBar(const BarLayoutMetrics &layout, double x, double y);

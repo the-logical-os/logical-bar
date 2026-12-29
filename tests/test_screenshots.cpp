@@ -11,12 +11,11 @@
 #include "sidebar_right/SidebarRight.hpp"
 #include "sidebar_right/SidebarRightRender.hpp"
 #include "ui/BarPrimitives.hpp"
-#include <logical-ui/LogicalUI.hpp>
+#include <logical-toolkit/Toolkit.hpp>
 
 #include <logical-pkg/LogicalPkg.hpp>
 
 #include <algorithm>
-#include <cairo/cairo.h>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -31,6 +30,7 @@
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
 #define CHECK(expr)                                                            \
   do {                                                                         \
     if (!(expr)) {                                                             \
@@ -249,21 +249,34 @@ void setupRefBarFixture(lbar::BarServices &svc, bool dark = true) {
   });
 }
 
-void saveSurface(cairo_surface_t *surf, const std::string &name) {
+struct OffscreenCanvas {
+  int w = 0;
+  int h = 0;
+  std::vector<uint8_t> pixels;
+  ltk::Painter painter;
+
+  OffscreenCanvas(int width, int height, double scale = 1.0)
+      : w(std::max(1, width)), h(std::max(1, height)),
+        pixels(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 0u),
+        painter(ltk::Painter::createForArgb32Buffer(pixels.data(), w, h, w * 4,
+                                                    scale)) {}
+};
+
+void saveSurface(const OffscreenCanvas &surf, const std::string &name) {
   std::error_code ec;
   fs::create_directories(kSnapDir, ec);
   std::string path = kSnapDir + "/" + name;
-  CHECK(cairo_surface_write_to_png(surf, path.c_str()) == CAIRO_STATUS_SUCCESS);
+  CHECK(surf.painter.savePng(path));
 }
 
-uint32_t samplePx(cairo_surface_t *surf, int x, int y) {
-  cairo_surface_flush(surf);
-  int w = cairo_image_surface_get_width(surf);
-  int h = cairo_image_surface_get_height(surf);
-  CHECK(x >= 0 && x < w && y >= 0 && y < h);
-  int stride = cairo_image_surface_get_stride(surf);
-  const auto *data = cairo_image_surface_get_data(surf);
-  return reinterpret_cast<const uint32_t *>(data + y * stride)[x];
+uint32_t samplePx(const OffscreenCanvas &surf, int x, int y) {
+  CHECK(x >= 0 && x < surf.w && y >= 0 && y < surf.h);
+  uint32_t px = 0;
+  std::memcpy(&px,
+              surf.pixels.data() +
+                  (static_cast<size_t>(y) * surf.w + x) * 4u,
+              sizeof(px));
+  return px;
 }
 
 void assertMatchesColor(uint32_t px, const lbar::Color &c, int tol = 4) {
@@ -279,19 +292,15 @@ void assertMatchesColor(uint32_t px, const lbar::Color &c, int tol = 4) {
         std::abs(g - eg) <= tol && std::abs(b - eb) <= tol);
 }
 
-size_t countOpaquePixels(cairo_surface_t *surf) {
-  cairo_surface_flush(surf);
-  int w = cairo_image_surface_get_width(surf);
-  int h = cairo_image_surface_get_height(surf);
-  int stride = cairo_image_surface_get_stride(surf);
-  const auto *data = cairo_image_surface_get_data(surf);
+size_t countOpaquePixels(const OffscreenCanvas &surf) {
   size_t cnt = 0;
-  for (int y = 0; y < h; ++y) {
-    const auto *row = reinterpret_cast<const uint32_t *>(data + y * stride);
-    for (int x = 0; x < w; ++x) {
-      if ((row[x] >> 24) > 10)
-        ++cnt;
-    }
+  const size_t total =
+      static_cast<size_t>(surf.w) * static_cast<size_t>(surf.h);
+  for (size_t i = 0; i < total; ++i) {
+    uint32_t px = 0;
+    std::memcpy(&px, surf.pixels.data() + i * 4u, sizeof(px));
+    if ((px >> 24) > 10)
+      ++cnt;
   }
   return cnt;
 }
@@ -484,21 +493,21 @@ void testCoreHelpers() {
     CHECK(echoed == largePayload);
   }
   {
-    lbar::ui::TextFieldController tf;
+    ltk::TextFieldState tf;
     tf.setText("hello\nworld", true);
-    tf.moveHome(false, 10);
+    tf.handleKey(XKB_KEY_Home, 0, "", true, 10);
     CHECK(tf.cursor() == 6);
-    tf.moveEnd(false, 20);
+    tf.handleKey(XKB_KEY_End, 0, "", true, 20);
     CHECK(tf.cursor() == 11);
-    tf.moveLeft(false, false, 30);
-    tf.moveLeft(false, false, 31);
-    tf.moveLeft(false, false, 32);
-    tf.moveLeft(false, false, 33);
-    tf.moveLeft(false, false, 34);
-    tf.moveLeft(false, false, 35); // index 5 ('\n')
-    tf.moveHome(false, 40);
+    tf.handleKey(XKB_KEY_Left, 0, "", true, 30);
+    tf.handleKey(XKB_KEY_Left, 0, "", true, 31);
+    tf.handleKey(XKB_KEY_Left, 0, "", true, 32);
+    tf.handleKey(XKB_KEY_Left, 0, "", true, 33);
+    tf.handleKey(XKB_KEY_Left, 0, "", true, 34);
+    tf.handleKey(XKB_KEY_Left, 0, "", true, 35); // index 5 ('\n')
+    tf.handleKey(XKB_KEY_Home, 0, "", true, 40);
     CHECK(tf.cursor() == 0);
-    tf.moveEnd(false, 50);
+    tf.handleKey(XKB_KEY_End, 0, "", true, 50);
     CHECK(tf.cursor() == 5);
   }
   std::cout << "[PASS] testCoreHelpers\n";
@@ -508,14 +517,11 @@ lbar::bar::BarLayoutMetrics
 renderBarSnap(lbar::BarServices &svc, int w, int h,
               const lbar::bar::BarAnimSnapshot &anim,
               const std::string &filename) {
-  auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
-  cairo_t *cr = cairo_create(surf);
+  OffscreenCanvas surf(w, h);
   lbar::bar::BarLayoutMetrics layout;
-  lbar::bar::renderBar(cr, svc, "DP-1", w, h, anim, &layout);
-  cairo_destroy(cr);
+  lbar::bar::renderBar(surf.painter, svc, "DP-1", w, h, anim, &layout);
   CHECK(countOpaquePixels(surf) > static_cast<size_t>(w * 30));
   saveSurface(surf, filename);
-  cairo_surface_destroy(surf);
   return layout;
 }
 
@@ -527,11 +533,9 @@ void testBarSnapshotsAndRefCompare() {
     lbar::bar::BarAnimSnapshot anim;
     anim.wsIdx1 = 1.0;
     anim.wsIdx2 = 1.0;
-    auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 3440, 63);
-    cairo_t *cr = cairo_create(surf);
+    OffscreenCanvas surf(3440, 63);
     lbar::bar::BarLayoutMetrics layout;
-    lbar::bar::renderBar(cr, svc, "DP-1", 3440, 63, anim, &layout);
-    cairo_destroy(cr);
+    lbar::bar::renderBar(surf.painter, svc, "DP-1", 3440, 63, anim, &layout);
 
     // Check top bar color and concave corner geometry
     assertMatchesColor(samplePx(surf, 10, 10),
@@ -612,7 +616,6 @@ void testBarSnapshotsAndRefCompare() {
           lbar::bar::BarHitKind::None);
 
     saveSurface(surf, "bar_hug_3440.png");
-    cairo_surface_destroy(surf);
   }
 
   // 2. Hug 1920
@@ -635,10 +638,9 @@ void testBarSnapshotsAndRefCompare() {
           lbar::bar::BarHitKind::RightArea);
     // Verify rendered pixels actually contain visible ink in tray & layout
     // rects
-    auto *surf1920 = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1920, 63);
-    cairo_t *cr1920 = cairo_create(surf1920);
-    lbar::bar::renderBar(cr1920, svc, "DP-1", 1920, 63, anim, nullptr);
-    cairo_destroy(cr1920);
+    OffscreenCanvas surf1920(1920, 63);
+    lbar::bar::renderBar(surf1920.painter, svc, "DP-1", 1920, 63, anim,
+                         nullptr);
     auto hasBrightInk = [&](const lbar::Rect &r) {
       int x0 = std::max(0, static_cast<int>(std::floor(r.x)));
       int x1 = std::min(1919, static_cast<int>(std::ceil(r.x + r.w)));
@@ -658,7 +660,6 @@ void testBarSnapshotsAndRefCompare() {
     for (const auto &tr : l.trayItemRects) {
       CHECK(hasBrightInk(tr));
     }
-    cairo_surface_destroy(surf1920);
   }
 
   // 3. Shortened 1200 & Hella-shortened 1000
@@ -883,23 +884,18 @@ void testPopupSnapshots() {
   auto snapPopup = [&](lbar::bar::PopupKind kind, const std::string &file,
                        const lbar::TrayItemInfo *item = nullptr,
                        const std::vector<lbar::TrayMenuEntry> *m = nullptr) {
-    auto *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
-    cairo_t *tcr = cairo_create(tmp);
-    lbar::Vec2 sz =
-        lbar::bar::BarPopups::measurePopupSnapshot(tcr, svc, kind, "", item, m);
-    cairo_destroy(tcr);
-    cairo_surface_destroy(tmp);
+    OffscreenCanvas tmp(1, 1);
+    lbar::Vec2 sz = lbar::bar::BarPopups::measurePopupSnapshot(
+        &tmp.painter, svc, kind, "", item, m);
 
     int w = static_cast<int>(std::ceil(sz.x + 24.0));
     int h = static_cast<int>(std::ceil(sz.y + 24.0));
-    auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
-    cairo_t *cr = cairo_create(surf);
+    OffscreenCanvas surf(w, h);
     lbar::bar::BarPopups::renderPopupSnapshot(
-        cr, svc, kind, {12.0, 12.0, sz.x, sz.y}, "", item, m, false, 1);
-    cairo_destroy(cr);
+        surf.painter, svc, kind, {12.0, 12.0, sz.x, sz.y}, "", item, m, false,
+        1);
     CHECK(countOpaquePixels(surf) > 500);
     saveSurface(surf, file);
-    cairo_surface_destroy(surf);
   };
 
   snapPopup(lbar::bar::PopupKind::Resources, "popup_resources.png");
@@ -1034,14 +1030,11 @@ void testSidebarRightSnapshots() {
   auto snapSr = [&](const std::string &file,
                     lbar::sr::SidebarRightViewState &vs, int w = 460,
                     int h = 1000) {
-    auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
-    cairo_t *cr = cairo_create(surf);
-    lbar::sr::renderSidebarRight(cr, svc, w, h, vs, 0);
-    cairo_destroy(cr);
+    OffscreenCanvas surf(w, h);
+    lbar::sr::renderSidebarRight(surf.painter, svc, w, h, vs, 0);
     CHECK(countOpaquePixels(surf) > 50000);
     CHECK(!vs.hits.empty());
     saveSurface(surf, file);
-    cairo_surface_destroy(surf);
   };
 
   {
@@ -1080,10 +1073,8 @@ void testSidebarRightSnapshots() {
     vs.editMode = true;
     vs.editModeFrac = 1.0;
     vs.bottomCollapsed = true;
-    auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 460, 1000);
-    cairo_t *cr = cairo_create(surf);
-    lbar::sr::renderSidebarRight(cr, svc, 460, 1000, vs, 0);
-    cairo_destroy(cr);
+    OffscreenCanvas surf(460, 1000);
+    lbar::sr::renderSidebarRight(surf.painter, svc, 460, 1000, vs, 0);
     saveSurface(surf, "sidebar_right_edit.png");
     // Sample left vertical edge of inactive 1x tile "idleInhibitor" (must NOT
     // have bright border)
@@ -1096,7 +1087,6 @@ void testSidebarRightSnapshots() {
     int eg = (edgePx >> 8) & 0xFF;
     int eb = edgePx & 0xFF;
     CHECK(er < 100 && eg < 100 && eb < 120);
-    cairo_surface_destroy(surf);
   }
   {
     lbar::sr::SidebarRightViewState vs;
@@ -1130,10 +1120,8 @@ void testSidebarRightSnapshots() {
     vs.draggingSlider = true;
     vs.draggedSliderKind = lbar::sr::SrHitKind::SliderBrightness;
     vs.dragSliderValue = 0.65;
-    auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 460, 1000);
-    cairo_t *cr = cairo_create(surf);
-    lbar::sr::renderSidebarRight(cr, svc, 460, 1000, vs, 0);
-    cairo_destroy(cr);
+    OffscreenCanvas surf(460, 1000);
+    lbar::sr::renderSidebarRight(surf.painter, svc, 460, 1000, vs, 0);
     // Sample dark card background gap near top-right corner of
     // AndroidQuickPanel
     int px =
@@ -1145,18 +1133,14 @@ void testSidebarRightSnapshots() {
     int b = bgPx & 0xFF;
     CHECK(r < 80 && g < 80 && b < 90);
     saveSurface(surf, "sidebar_right_brightness_drag.png");
-    cairo_surface_destroy(surf);
   }
   // Mid-morph Android Tile -> Dialog Container Transform
   {
     lbar::sr::SidebarRightViewState vs;
     // First pass populates lastTileRects
     {
-      auto *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 460, 1000);
-      cairo_t *tcr = cairo_create(tmp);
-      lbar::sr::renderSidebarRight(tcr, svc, 460, 1000, vs, 0);
-      cairo_destroy(tcr);
-      cairo_surface_destroy(tmp);
+      OffscreenCanvas tmp(460, 1000);
+      lbar::sr::renderSidebarRight(tmp.painter, svc, 460, 1000, vs, 0);
     }
     vs.activeDialog = lbar::RightDialogKind::Wifi;
     vs.renderedDialog = lbar::RightDialogKind::Wifi;
@@ -1174,17 +1158,12 @@ void testSidebarRightSnapshots() {
     std::string thumbPath =
         "/tmp/lbar_test_notif_thumb_" + std::to_string(getpid()) + ".png";
     {
-      auto *ts = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 72, 72);
-      cairo_t *tcr = cairo_create(ts);
-      cairo_set_source_rgb(tcr, 0.88, 0.36, 0.25);
-      cairo_paint(tcr);
-      cairo_set_source_rgb(tcr, 0.98, 0.86, 0.56);
-      cairo_arc(tcr, 36.0, 36.0, 20.0, 0.0, 2.0 * 3.14159265359);
-      cairo_fill(tcr);
-      cairo_destroy(tcr);
-      CHECK(cairo_surface_write_to_png(ts, thumbPath.c_str()) ==
-            CAIRO_STATUS_SUCCESS);
-      cairo_surface_destroy(ts);
+      OffscreenCanvas ts(72, 72);
+      ts.painter.fillRect(lbar::Rect{0, 0, 72, 72},
+                          lbar::Color{0.88, 0.36, 0.25, 1.0});
+      ts.painter.fillCircle(36.0, 36.0, 20.0,
+                            lbar::Color{0.98, 0.86, 0.56, 1.0});
+      CHECK(ts.painter.savePng(thumbPath));
     }
     std::tm nowTm = svc.state.currentLocalTime();
     int64_t nowMs = static_cast<int64_t>(std::mktime(&nowTm)) * 1000LL;
@@ -1302,10 +1281,8 @@ void testSidebarRightSnapshots() {
     auto measureTileInk = [&](lbar::sr::SidebarRightViewState &vs,
                               const std::string &tileType,
                               const std::string &saveName) {
-      auto *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 460, 1000);
-      cairo_t *cr = cairo_create(s);
-      lbar::sr::renderSidebarRight(cr, svc, 460, 1000, vs, 0);
-      cairo_destroy(cr);
+      OffscreenCanvas s(460, 1000);
+      lbar::sr::renderSidebarRight(s.painter, svc, 460, 1000, vs, 0);
       auto rit = vs.lastTileRects.find(tileType);
       CHECK(rit != vs.lastTileRects.end());
       lbar::Rect tr = rit->second;
@@ -1350,7 +1327,6 @@ void testSidebarRightSnapshots() {
       bool cornerFilled = (diffFromBg(cornerX, cornerY) >= thresh);
       if (!saveName.empty())
         saveSurface(s, saveName);
-      cairo_surface_destroy(s);
       return TileInkMetrics{rightX - leftX + 1, botY - topY + 1, cornerFilled};
     };
 
@@ -1431,13 +1407,10 @@ void testOsdAndMediaSnapshots() {
 
   // OSD snapshots (200x76)
   auto snapOsd = [&](const std::string &file, lbar::osd::OsdViewState vs) {
-    auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 200, 76);
-    cairo_t *cr = cairo_create(surf);
-    lbar::osd::renderOsd(cr, svc, 200, 76, vs);
-    cairo_destroy(cr);
+    OffscreenCanvas surf(200, 76);
+    lbar::osd::renderOsd(surf.painter, svc, 200, 76, vs);
     CHECK(countOpaquePixels(surf) > 4000);
     saveSurface(surf, file);
-    cairo_surface_destroy(surf);
   };
   snapOsd("osd_brightness.png", {lbar::osd::OsdKind::Brightness, 0.72, 0.72,
                                  0.0, false, false, 1.0, ""});
@@ -1452,27 +1425,19 @@ void testOsdAndMediaSnapshots() {
   {
     std::error_code ec;
     fs::create_directories(kSnapDir, ec);
-    auto *art = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 200, 200);
-    cairo_t *acr = cairo_create(art);
-    cairo_set_source_rgb(acr, 0.08, 0.62, 0.14);
-    cairo_paint(acr);
-    cairo_set_source_rgb(acr, 0.18, 0.85, 0.25);
-    cairo_arc(acr, 100, 100, 58, 0, 6.28318);
-    cairo_fill(acr);
-    cairo_set_source_rgb(acr, 0.03, 0.22, 0.06);
-    cairo_arc(acr, 100, 100, 28, 0, 6.28318);
-    cairo_fill(acr);
-    cairo_destroy(acr);
-    CHECK(cairo_surface_write_to_png(art, greenArtPath.c_str()) ==
-          CAIRO_STATUS_SUCCESS);
-    cairo_surface_destroy(art);
+    OffscreenCanvas art(200, 200);
+    art.painter.fillRect(lbar::Rect{0, 0, 200, 200},
+                         lbar::Color{0.08, 0.62, 0.14, 1.0});
+    art.painter.fillCircle(100, 100, 58, lbar::Color{0.18, 0.85, 0.25, 1.0});
+    art.painter.fillCircle(100, 100, 28, lbar::Color{0.03, 0.22, 0.06, 1.0});
+    CHECK(art.painter.savePng(greenArtPath));
   }
   auto makeGreenArtCache = [&]() {
     lbar::media::CoverArtCacheEntry e;
-    e.art = cairo_image_surface_create_from_png(greenArtPath.c_str());
-    e.blurred = cairo_image_surface_create_from_png(greenArtPath.c_str());
+    e.art = ltk::Image::fromFile(greenArtPath);
+    e.blurred = ltk::Image::fromFile(greenArtPath);
     e.dominant = lbar::Color{0.08, 0.62, 0.14, 1.0};
-    e.loaded = (e.art != nullptr);
+    e.loaded = e.art.valid();
     return e;
   };
   {
@@ -1533,10 +1498,8 @@ void testOsdAndMediaSnapshots() {
     vs.openFrac = 1.0;
     vs.wavePhase = 1.2;
     vs.artCache[p1.artUrl] = makeGreenArtCache();
-    auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 440, 160);
-    cairo_t *cr = cairo_create(surf);
-    lbar::media::renderMediaControls(cr, svc, 440, 160, vs, 0);
-    cairo_destroy(cr);
+    OffscreenCanvas surf(440, 160);
+    lbar::media::renderMediaControls(surf.painter, svc, 440, 160, vs, 0);
     CHECK(countOpaquePixels(surf) > 30000);
     CHECK(!vs.hits.empty());
     // Assert green-adapted card background (G > R && G > B)
@@ -1548,25 +1511,16 @@ void testOsdAndMediaSnapshots() {
     // Verify silence (all-zero bands) draws completely flat / zero wave
     std::vector<double> silentBands(lbar::AudioSpectrumService::kNumBands, 0.0);
     svc.spectrum.setSnapshotBands(silentBands);
-    auto *surfSilent =
-        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 440, 160);
-    cairo_t *crSilent = cairo_create(surfSilent);
-    lbar::media::renderMediaControls(crSilent, svc, 440, 160, vs, 0);
-    cairo_destroy(crSilent);
+    OffscreenCanvas surfSilent(440, 160);
+    lbar::media::renderMediaControls(surfSilent.painter, svc, 440, 160, vs, 0);
     CHECK(samplePx(surf, 260, 138) != samplePx(surfSilent, 260, 138));
     // Verify changing wavePhase with silent bands produces identical bottom
     // pixels (no fake sin animation)
     vs.wavePhase = 5.7;
-    auto *surfSilent2 =
-        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 440, 160);
-    cairo_t *crSilent2 = cairo_create(surfSilent2);
-    lbar::media::renderMediaControls(crSilent2, svc, 440, 160, vs, 0);
-    cairo_destroy(crSilent2);
+    OffscreenCanvas surfSilent2(440, 160);
+    lbar::media::renderMediaControls(surfSilent2.painter, svc, 440, 160, vs, 0);
     CHECK(samplePx(surfSilent, 260, 138) == samplePx(surfSilent2, 260, 138));
     CHECK(samplePx(surfSilent, 310, 138) == samplePx(surfSilent2, 310, 138));
-    cairo_surface_destroy(surfSilent);
-    cairo_surface_destroy(surfSilent2);
-    cairo_surface_destroy(surf);
   }
   {
     lbar::MprisState p1;
@@ -1586,10 +1540,8 @@ void testOsdAndMediaSnapshots() {
     vs.openFrac = 1.0;
     vs.wavePhase = 0.8;
     vs.artCache[p1.artUrl] = makeGreenArtCache();
-    auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 440, 160);
-    cairo_t *cr = cairo_create(surf);
-    lbar::media::renderMediaControls(cr, svc, 440, 160, vs, 0);
-    cairo_destroy(cr);
+    OffscreenCanvas surf(440, 160);
+    lbar::media::renderMediaControls(surf.painter, svc, 440, 160, vs, 0);
     CHECK(countOpaquePixels(surf) > 30000);
     // Card background must be green-tinted
     uint32_t bgPx = samplePx(surf, 320, 72);
@@ -1601,19 +1553,15 @@ void testOsdAndMediaSnapshots() {
     CHECK(((btnPx >> 8) & 0xFF) > ((btnPx >> 16) & 0xFF));
     CHECK(((btnPx >> 8) & 0xFF) > (btnPx & 0xFF));
     saveSurface(surf, "media_controls_paused_green.png");
-    cairo_surface_destroy(surf);
   }
   {
     svc.mpris.setSnapshotPlayers({});
     lbar::media::MediaControlsViewState vs;
     vs.openFrac = 1.0;
-    auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 440, 116);
-    cairo_t *cr = cairo_create(surf);
-    lbar::media::renderMediaControls(cr, svc, 440, 116, vs, 0);
-    cairo_destroy(cr);
+    OffscreenCanvas surf(440, 116);
+    lbar::media::renderMediaControls(surf.painter, svc, 440, 116, vs, 0);
     CHECK(countOpaquePixels(surf) > 20000);
     saveSurface(surf, "media_controls_empty.png");
-    cairo_surface_destroy(surf);
   }
 
   std::cout << "[PASS] testOsdAndMediaSnapshots\n";
@@ -1951,14 +1899,11 @@ void testSidebarLeftSnapshots() {
 
   auto snapSl = [&](const std::string &file, lbar::sl::SidebarLeftViewState &vs,
                     int w = 460, int h = 1000, uint64_t nowMs = 0) {
-    auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
-    cairo_t *cr = cairo_create(surf);
-    lbar::sl::renderSidebarLeft(cr, svc, w, h, vs, nowMs);
-    cairo_destroy(cr);
+    OffscreenCanvas surf(w, h);
+    lbar::sl::renderSidebarLeft(surf.painter, svc, w, h, vs, nowMs);
     CHECK(countOpaquePixels(surf) > 50000);
     CHECK(!vs.hits.empty());
     saveSurface(surf, file);
-    cairo_surface_destroy(surf);
   };
 
   // 1a. Intelligence tab — Not installed (offers Install)
@@ -2023,7 +1968,9 @@ void testSidebarLeftSnapshots() {
     lbar::sl::SidebarLeftViewState vs;
     vs.aiPkgView.tick(1200, st);
     snapSl("sidebar_left_intelligence_installing.png", vs, 460, 1000, 1200);
-    CHECK(vs.aiPkgView.nextWakeupMs(1200, st, true) <= 50);
+    CHECK(vs.aiPkgView.nextWakeupMs(1200, st, false) == 0);
+    CHECK(vs.aiPkgView.nextWakeupMs(1200, st, true) ==
+          std::numeric_limits<uint64_t>::max());
   }
 
   // 1d. Intelligence tab — Installed (version badge + Remove button)
@@ -2117,16 +2064,17 @@ void testClockFontAndMidAnimations() {
   setupRefBarFixture(svc, true);
   const auto &ap = svc.cfg.appearance();
 
-  // 1. Verify measureUiText(nullptr, ...) matches valid cairo_t* with zero
+  // 1. Verify measureUiText(nullptr, ...) matches valid Painter* with zero
   // GLib/Pango criticals
-  auto *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 220, 40);
-  cairo_t *tcr = cairo_create(tmp);
+  OffscreenCanvas tmp(220, 40);
   {
-    lbar::Vec2 ruCr = lbar::ui::measureUiText(tcr, "ru", ap.fontFamily.main,
+    lbar::Vec2 ruCr = lbar::ui::measureUiText(&tmp.painter, "ru",
+                                              ap.fontFamily.main,
                                               ap.fontSize.small, 450);
     lbar::Vec2 ruNull = lbar::ui::measureUiText(
         nullptr, "ru", ap.fontFamily.main, ap.fontSize.small, 450);
-    lbar::Vec2 usCr = lbar::ui::measureUiText(tcr, "us", ap.fontFamily.main,
+    lbar::Vec2 usCr = lbar::ui::measureUiText(&tmp.painter, "us",
+                                              ap.fontFamily.main,
                                               ap.fontSize.small, 450);
     lbar::Vec2 usNull = lbar::ui::measureUiText(
         nullptr, "us", ap.fontFamily.main, ap.fontSize.small, 450);
@@ -2135,14 +2083,16 @@ void testClockFontAndMidAnimations() {
   }
   // 2. Verify "01:28 • Sun, 20/12" width matches Qt (122px ± 3px) and generate
   // side-by-side crop
-  double tw = lbar::ui::measureUiText(tcr, "01:28", ap.fontFamily.main,
-                                      ap.fontSize.large, 450)
+  double tw = lbar::ui::measureUiText(&tmp.painter, "01:28",
+                                      ap.fontFamily.main, ap.fontSize.large,
+                                      450)
                   .x;
-  double bw = lbar::ui::measureUiText(tcr, "•", ap.fontFamily.main,
+  double bw = lbar::ui::measureUiText(&tmp.painter, "•", ap.fontFamily.main,
                                       ap.fontSize.small, 450)
                   .x;
-  double dw = lbar::ui::measureUiText(tcr, "Sun, 20/12", ap.fontFamily.main,
-                                      ap.fontSize.small, 450)
+  double dw = lbar::ui::measureUiText(&tmp.painter, "Sun, 20/12",
+                                      ap.fontFamily.main, ap.fontSize.small,
+                                      450)
                   .x;
   double totClockW = tw + 4.0 + bw + 4.0 + dw;
   std::cout << "[INFO] Clock measured width ('01:28 • Sun, 20/12'): "
@@ -2150,38 +2100,34 @@ void testClockFontAndMidAnimations() {
             << ")\n";
 
   lbar::Color bg = ap.colors.colLayer1;
-  lui::setColor(tcr, bg);
-  cairo_paint(tcr);
+  tmp.painter.fillRect(lbar::Rect{0, 0, 220, 40}, bg);
   double sx = (220.0 - totClockW) * 0.5;
   lbar::ui::UiTextOptions topts;
   topts.family = ap.fontFamily.main;
   topts.sizePx = ap.fontSize.large;
   topts.weight = 450;
   topts.elideRight = false;
-  lbar::ui::drawUiText(tcr, "01:28", ap.colors.colOnLayer1,
+  lbar::ui::drawUiText(tmp.painter, "01:28", ap.colors.colOnLayer1,
                        lbar::Rect{sx, 0.0, tw + 2.0, 40.0}, topts);
   topts.sizePx = ap.fontSize.small;
-  lbar::ui::drawUiText(tcr, "•", ap.colors.colOnLayer1,
+  lbar::ui::drawUiText(tmp.painter, "•", ap.colors.colOnLayer1,
                        lbar::Rect{sx + tw + 4.0, 0.0, bw + 2.0, 40.0}, topts);
   lbar::ui::drawUiText(
-      tcr, "Sun, 20/12", ap.colors.colOnLayer1,
+      tmp.painter, "Sun, 20/12", ap.colors.colOnLayer1,
       lbar::Rect{sx + tw + 4.0 + bw + 4.0, 0.0, dw + 2.0, 40.0}, topts);
-  cairo_destroy(tcr);
 
-  auto measureBbox = [&](cairo_surface_t *s, int x0, int x1, int y0, int y1) {
-    cairo_surface_flush(s);
-    int st = cairo_image_surface_get_stride(s);
-    const auto *d = cairo_image_surface_get_data(s);
+  auto measureBbox = [&](const OffscreenCanvas &s, int x0, int x1, int y0,
+                         int y1) {
     int br = int(std::round(bg.r * 255.0));
     int bgr = int(std::round(bg.g * 255.0));
     int bb = int(std::round(bg.b * 255.0));
     int minx = x1, maxx = x0, miny = y1, maxy = y0;
     for (int y = y0; y < y1; ++y) {
-      const auto *row = reinterpret_cast<const uint32_t *>(d + y * st);
       for (int x = x0; x < x1; ++x) {
-        int dr = std::abs(int((row[x] >> 16) & 0xFF) - br);
-        int dg = std::abs(int((row[x] >> 8) & 0xFF) - bgr);
-        int db = std::abs(int(row[x] & 0xFF) - bb);
+        uint32_t px = samplePx(s, x, y);
+        int dr = std::abs(int((px >> 16) & 0xFF) - br);
+        int dg = std::abs(int((px >> 8) & 0xFF) - bgr);
+        int db = std::abs(int(px & 0xFF) - bb);
         if (std::max({dr, dg, db}) > 25) {
           minx = std::min(minx, x);
           maxx = std::max(maxx, x);
@@ -2199,14 +2145,13 @@ void testClockFontAndMidAnimations() {
   std::cout << "[INFO] Ours clock inked bbox: w=" << ourW << " h=" << ourH
             << " x=[" << ourBox[0] << ".." << ourBox[1] << "] y=[" << ourBox[2]
             << ".." << ourBox[3] << "]\n";
-  cairo_surface_destroy(tmp);
 
   CHECK(std::abs(totClockW - 122.0) <= 3.0);
 
   // 2. Verify mid-animation renders for SidebarRight and SidebarLeft
   {
-    auto *s1 = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 460, 1000);
-    auto *s2 = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 460, 1000);
+    OffscreenCanvas s1(460, 1000);
+    OffscreenCanvas s2(460, 1000);
     lbar::sr::SidebarRightViewState vs1, vs2;
     vs1.bottomTab = 0;
     vs2.bottomTab = 1;
@@ -2220,19 +2165,13 @@ void testClockFontAndMidAnimations() {
     vs2.renderedDialog = lbar::RightDialogKind::Wifi;
     vs2.dialogFrac = 0.5;
 
-    cairo_t *cr1 = cairo_create(s1);
-    lbar::sr::renderSidebarRight(cr1, svc, 460, 1000, vs1, 0);
-    cairo_destroy(cr1);
-    cairo_t *cr2 = cairo_create(s2);
-    lbar::sr::renderSidebarRight(cr2, svc, 460, 1000, vs2, 0);
-    cairo_destroy(cr2);
+    lbar::sr::renderSidebarRight(s1.painter, svc, 460, 1000, vs1, 0);
+    lbar::sr::renderSidebarRight(s2.painter, svc, 460, 1000, vs2, 0);
     CHECK(countOpaquePixels(s2) > 50000);
     CHECK(samplePx(s1, 230, 500) != samplePx(s2, 230, 500));
-    cairo_surface_destroy(s1);
-    cairo_surface_destroy(s2);
   }
   {
-    auto *s1 = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 760, 1000);
+    OffscreenCanvas s1(760, 1000);
     lbar::sl::SidebarLeftViewState vs;
     vs.cardWidthPx = 605.0;
     vs.hasTabIndicator = true;
@@ -2242,12 +2181,9 @@ void testClockFontAndMidAnimations() {
     vs.showLangDialog = true;
     vs.langDialogAnimating = true;
     vs.langDialogFrac = 0.5;
-    cairo_t *cr1 = cairo_create(s1);
-    lbar::sl::renderSidebarLeft(cr1, svc, 760, 1000, vs, 0);
-    cairo_destroy(cr1);
+    lbar::sl::renderSidebarLeft(s1.painter, svc, 760, 1000, vs, 0);
     CHECK(countOpaquePixels(s1) > 50000);
     CHECK(vs.cardRect.w > 500.0 && vs.cardRect.w < 700.0);
-    cairo_surface_destroy(s1);
   }
 
   // 3. Mid-animation keyboard layout switch (ru -> us) & presence-scaled
@@ -2292,10 +2228,8 @@ void testSessionScreenSnapshot() {
   for (int i = 1; i < lbar::session::kActionCount; ++i)
     vs.radii[i] = ap.rounding.verylarge;
 
-  auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, H);
-  cairo_t *cr = cairo_create(surf);
-  auto layout = lbar::session::renderSessionScreen(cr, svc, W, H, vs);
-  cairo_destroy(cr);
+  OffscreenCanvas surf(W, H);
+  auto layout = lbar::session::renderSessionScreen(surf.painter, svc, W, H, vs);
 
   // Verify 4x2 grid of 120x120 buttons, horizontally centered
   double minX = 1e9, maxX = -1e9;
@@ -2324,7 +2258,6 @@ void testSessionScreenSnapshot() {
   assertMatchesColor(fillPx, ap.colors.colPrimary);
 
   saveSurface(surf, "session_screen.png");
-  cairo_surface_destroy(surf);
   std::cout << "[PASS] testSessionScreenSnapshot\n";
 }
 
@@ -2362,14 +2295,11 @@ void testQuickTileSpringSmoothness() {
   CHECK(maxStep > 1.0);
 
   // Verify SymbolFontKey + drawSymbol renders smoothly across 101 FILL steps
-  auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 128, 128);
-  cairo_t *cr = cairo_create(surf);
+  OffscreenCanvas surf(128, 128);
   for (int i = 0; i <= 100; ++i) {
-    lbar::ui::drawSymbol(cr, "wifi", 22.0, lbar::Color{1, 1, 1, 1},
+    lbar::ui::drawSymbol(surf.painter, "wifi", 22.0, lbar::Color{1, 1, 1, 1},
                          64.0 + i * 0.01, 64.0, i / 100.0);
   }
-  cairo_destroy(cr);
-  cairo_surface_destroy(surf);
 
   // Verify closing dialog (activeDialog == None, dialogFrac > 0.01) does NOT
   // register blocking dialog hit zones over SysSettings / Quick Tiles.
@@ -2380,11 +2310,8 @@ void testQuickTileSpringSmoothness() {
   vs.activeDialog = lbar::RightDialogKind::None;
   vs.renderedDialog = lbar::RightDialogKind::Wifi;
   vs.dialogFrac = 0.5;
-  auto *srSurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 460, 1000);
-  cairo_t *scr = cairo_create(srSurf);
-  lbar::sr::renderSidebarRight(scr, svc, 460, 1000, vs, 0);
-  cairo_destroy(scr);
-  cairo_surface_destroy(srSurf);
+  OffscreenCanvas srSurf(460, 1000);
+  lbar::sr::renderSidebarRight(srSurf.painter, svc, 460, 1000, vs, 0);
   bool foundSysSettings = false;
   for (const auto &h : vs.hits) {
     CHECK(h.kind != lbar::sr::SrHitKind::DialogScrim);
@@ -2397,13 +2324,10 @@ void testQuickTileSpringSmoothness() {
   // Verify lastTileRects retains its bucket table across repeated frames.
   lbar::sr::SidebarRightViewState vs2;
   vs2.useLiveAnims = true;
-  auto *srSurf2 = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 460, 1000);
+  OffscreenCanvas srSurf2(460, 1000);
   for (int i = 0; i < 3; ++i) {
-    cairo_t *c2 = cairo_create(srSurf2);
-    lbar::sr::renderSidebarRight(c2, svc, 460, 1000, vs2, i * 16);
-    cairo_destroy(c2);
+    lbar::sr::renderSidebarRight(srSurf2.painter, svc, 460, 1000, vs2, i * 16);
   }
-  cairo_surface_destroy(srSurf2);
   CHECK(!vs2.lastTileRects.empty());
   std::cout << "[PASS] testQuickTileSpringSmoothness\n";
 }
@@ -2451,18 +2375,16 @@ void testLogicalSettingsLaunchAndSidebarClicks() {
   CHECK(bind(listenFd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == 0);
   CHECK(listen(listenFd, 4) == 0);
 
-  lbar::WaylandApp wl;
+  ltk::wayland::AppLoop wl;
   lbar::BarServices svc;
   setupRefBarFixture(svc, true);
   lbar::sr::SidebarRight sr(wl, svc);
   // Click SysSettings while bottomExpanded is true: must collapse bottom widget
   // AND still launch logical-settings instead of swallowing the click.
   sr.viewState().bottomExpanded = true;
-  auto *srSurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 460, 1000);
-  cairo_t *scr = cairo_create(srSurf);
-  lbar::sr::renderSidebarRight(scr, svc, 460, 1000, sr.viewState(), 0);
-  cairo_destroy(scr);
-  cairo_surface_destroy(srSurf);
+  OffscreenCanvas srSurf(460, 1000);
+  lbar::sr::renderSidebarRight(srSurf.painter, svc, 460, 1000, sr.viewState(),
+                               0);
   lbar::Rect settingsHit{};
   for (const auto &h : sr.viewState().hits) {
     if (h.kind == lbar::sr::SrHitKind::SysSettings)
@@ -2524,14 +2446,10 @@ void testAsyncMediaAndSpectrum() {
   std::string pngPath =
       "/tmp/lbar-test-cover-" + std::to_string(getpid()) + ".png";
   {
-    auto *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 64, 64);
-    cairo_t *tcr = cairo_create(tmp);
-    cairo_set_source_rgb(tcr, 0.25, 0.55, 0.85);
-    cairo_paint(tcr);
-    cairo_destroy(tcr);
-    CHECK(cairo_surface_write_to_png(tmp, pngPath.c_str()) ==
-          CAIRO_STATUS_SUCCESS);
-    cairo_surface_destroy(tmp);
+    OffscreenCanvas tmp(64, 64);
+    tmp.painter.fillRect(lbar::Rect{0, 0, 64, 64},
+                         lbar::Color{0.25, 0.55, 0.85, 1.0});
+    CHECK(tmp.painter.savePng(pngPath));
   }
 
   // Verify MPRIS snapshot & state recompute + async file:// cover art decode.
@@ -2549,7 +2467,7 @@ void testAsyncMediaAndSpectrum() {
   svc.mpris.setSnapshotPlayers({p});
   CHECK(svc.mpris.state().trackTitle == "Smooth Track");
 
-  lbar::WaylandApp wl;
+  ltk::wayland::AppLoop wl;
   lbar::media::MediaControls mc(wl, svc);
   mc.preloadArtForPlayers();
   CHECK(mc.viewState().artCache.empty());
@@ -2566,17 +2484,15 @@ void testAsyncMediaAndSpectrum() {
   auto ait = mc.viewState().artCache.find(p.artUrl);
   CHECK(ait != mc.viewState().artCache.end());
   CHECK(ait->second.loaded);
-  CHECK(ait->second.art != nullptr);
-  CHECK(ait->second.blurred != nullptr);
+  CHECK(ait->second.art.valid());
+  CHECK(ait->second.blurred.valid());
 
   auto &pa = mc.viewState().playerAnims[p.dbusName];
   pa.initialized = true;
   pa.displayBands.assign(lbar::AudioSpectrumService::kNumBands, 0.5);
-  auto *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 440, 160);
-  cairo_t *cr = cairo_create(surf);
-  lbar::media::renderMediaControls(cr, svc, 440, 160, mc.viewState(), 1000);
-  cairo_destroy(cr);
-  cairo_surface_destroy(surf);
+  OffscreenCanvas surf(440, 160);
+  lbar::media::renderMediaControls(surf.painter, svc, 440, 160, mc.viewState(),
+                                   1000);
   unlink(pngPath.c_str());
 
   // Verify HyprlandService default & pointer construction + icon clearCaches.
@@ -2689,18 +2605,14 @@ void testSidebarRightNotificationInteractions() {
 
   std::string thumbPath = tmpRoot + "/thumb.png";
   {
-    auto *ts = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 64, 64);
-    cairo_t *tcr = cairo_create(ts);
-    cairo_set_source_rgb(tcr, 0.2, 0.65, 0.9);
-    cairo_paint(tcr);
-    cairo_destroy(tcr);
-    CHECK(cairo_surface_write_to_png(ts, thumbPath.c_str()) ==
-          CAIRO_STATUS_SUCCESS);
-    cairo_surface_destroy(ts);
+    OffscreenCanvas ts(64, 64);
+    ts.painter.fillRect(lbar::Rect{0, 0, 64, 64},
+                        lbar::Color{0.2, 0.65, 0.9, 1.0});
+    CHECK(ts.painter.savePng(thumbPath));
   }
 
   {
-    lbar::WaylandApp wl;
+    ltk::wayland::AppLoop wl;
     lbar::BarServices svc;
     setupRefBarFixture(svc, true);
     auto &cfg = svc.cfg.mutableConfig();
@@ -2790,11 +2702,8 @@ void testSidebarRightNotificationInteractions() {
     vs.bottomCollapsed = true;
 
     auto renderOnce = [&]() {
-      auto *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 460, 1000);
-      cairo_t *cr = cairo_create(s);
-      lbar::sr::renderSidebarRight(cr, svc, 460, 1000, vs, 1000);
-      cairo_destroy(cr);
-      cairo_surface_destroy(s);
+      OffscreenCanvas s(460, 1000);
+      lbar::sr::renderSidebarRight(s.painter, svc, 460, 1000, vs, 1000);
     };
     auto rectContainsRect = [](const lbar::Rect &outer,
                                const lbar::Rect &inner) {

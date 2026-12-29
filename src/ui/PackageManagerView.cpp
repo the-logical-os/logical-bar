@@ -1,7 +1,5 @@
 #include "ui/PackageManagerView.hpp"
 
-#include <logical-ui/LogicalUI.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -80,16 +78,15 @@ std::string stageIcon(lpkg::DnfStage stage) {
   return "hourglass_top";
 }
 
-void drawProgressBar(cairo_t *cr, const AppearancePalette &ap, double x,
+void drawProgressBar(ltk::Painter &p, const AppearancePalette &ap, double x,
                      double y, double w, double h, double value,
                      bool indeterminate, const Color &fillColor,
                      uint64_t nowMs) {
   double r = h * 0.5;
-  lui::drawRoundedRect(cr, x, y, w, h, r,
-                       ap.m3.m3outlineVariant.withAlpha(0.55));
-  cairo_save(cr);
-  lui::roundedRectPath(cr, x, y, w, h, r);
-  cairo_clip(cr);
+  CornerRadii rad = CornerRadii::all(r);
+  p.fillRoundedRect({x, y, w, h}, rad, ap.m3.m3outlineVariant.withAlpha(0.55));
+  p.save();
+  p.clipRoundedRect({x, y, w, h}, rad);
   if (indeterminate) {
     double phase = (nowMs == 0)
                        ? 0.35
@@ -98,16 +95,16 @@ void drawProgressBar(cairo_t *cr, const AppearancePalette &ap, double x,
     double l1 = 0.28;
     double s2 = std::fmod(phase + 0.55, 1.0) * 1.25 - 0.25;
     double l2 = 0.18;
-    lui::drawRoundedRect(cr, x + s1 * w, y, l1 * w, h, r, fillColor);
-    lui::drawRoundedRect(cr, x + s2 * w, y, l2 * w, h, r, fillColor);
+    p.fillRoundedRect({x + s1 * w, y, l1 * w, h}, rad, fillColor);
+    p.fillRoundedRect({x + s2 * w, y, l2 * w, h}, rad, fillColor);
   } else {
     double clamped = std::clamp(value, 0.0, 1.0);
     if (clamped > 0.005) {
       double fw = std::max(h, w * clamped);
-      lui::drawRoundedRect(cr, x, y, fw, h, r, fillColor);
+      p.fillRoundedRect({x, y, fw, h}, rad, fillColor);
     }
   }
-  cairo_restore(cr);
+  p.restore();
 }
 
 int pipelineStepForStage(lpkg::DnfStage stage, lpkg::PackageAction action) {
@@ -152,14 +149,16 @@ int pipelineStepForStage(lpkg::DnfStage stage, lpkg::PackageAction action) {
   }
 }
 
-void drawLogCard(cairo_t *cr, const AppearancePalette &ap, double x, double y,
+void drawLogCard(ltk::Painter &p, const AppearancePalette &ap, double x, double y,
                  double w, const std::vector<std::string> &logLines) {
   size_t count = std::min(logLines.size(), kMaxVisibleLogLines);
   if (count == 0)
     return;
   double h = kLogCardPad * 2.0 + static_cast<double>(count) * kLogLineH;
-  lui::drawRoundedRect(cr, x, y, w, h, 12.0, ap.m3.m3surfaceContainerLowest,
-                       ap.colors.colOutlineVariant.withAlpha(0.45), 1.0);
+  p.fillRoundedRect({x, y, w, h}, CornerRadii::all(12.0),
+                    ap.m3.m3surfaceContainerLowest);
+  p.strokeRoundedRect({x, y, w, h}, CornerRadii::all(12.0),
+                      ap.colors.colOutlineVariant.withAlpha(0.45), 1.0);
   UiTextOptions lo;
   lo.family = ap.fontFamily.monospace;
   lo.sizePx = 11.0;
@@ -168,7 +167,7 @@ void drawLogCard(cairo_t *cr, const AppearancePalette &ap, double x, double y,
   size_t startIdx = logLines.size() - count;
   double ly = y + kLogCardPad;
   for (size_t i = 0; i < count; ++i) {
-    drawUiText(cr, logLines[startIdx + i], ap.colors.colSubtext,
+    drawUiText(p, logLines[startIdx + i], ap.colors.colSubtext,
                Rect{x + 10.0, ly, w - 20.0, kLogLineH}, lo);
     ly += kLogLineH;
   }
@@ -181,26 +180,27 @@ double logCardHeight(const std::vector<std::string> &logLines) {
   return kLogCardPad * 2.0 + static_cast<double>(count) * kLogLineH;
 }
 
-double measurePillButtonWidth(cairo_t *cr, const AppearancePalette &ap,
+double measurePillButtonWidth(const ltk::Painter *p,
+                              const AppearancePalette &ap,
                               const std::string &label, bool hasIcon) {
   double tw =
-      measureUiText(cr, label, ap.fontFamily.main, ap.fontSize.small, 500).x;
+      measureUiText(p, label, ap.fontFamily.main, ap.fontSize.small, 500).x;
   return std::max(88.0, tw + (hasIcon ? 50.0 : 32.0));
 }
 
-void drawIconLabelPill(cairo_t *cr, const AppearancePalette &ap, const Rect &r,
-                       const std::string &icon, const std::string &label,
-                       const Color &bg, const Color &hoverBg,
-                       const Color &activeBg, const Color &fg, double hover,
-                       double press) {
-  drawRippleButton(cr, r, r.h * 0.5, bg, hoverBg, activeBg, hover, press);
+void drawIconLabelPill(ltk::Painter &p, const AppearancePalette &ap,
+                       const Rect &r, const std::string &icon,
+                       const std::string &label, const Color &bg,
+                       const Color &hoverBg, const Color &activeBg,
+                       const Color &fg, double hover, double press) {
+  drawRippleButton(p, r, r.h * 0.5, bg, hoverBg, activeBg, hover, press);
   double tw =
-      measureUiText(cr, label, ap.fontFamily.main, ap.fontSize.small, 500).x;
+      measureUiText(&p, label, ap.fontFamily.main, ap.fontSize.small, 500).x;
   double iconPart = icon.empty() ? 0.0 : 22.0;
   double totalW = iconPart + tw;
   double sx = r.x + (r.w - totalW) * 0.5;
   if (!icon.empty()) {
-    drawSymbol(cr, icon, 18.0, fg, sx + 8.0, r.y + r.h * 0.5, 0.0);
+    drawSymbol(p, icon, 18.0, fg, sx + 8.0, r.y + r.h * 0.5, 0.0);
     sx += iconPart;
   }
   UiTextOptions opts;
@@ -208,7 +208,7 @@ void drawIconLabelPill(cairo_t *cr, const AppearancePalette &ap, const Rect &r,
   opts.sizePx = ap.fontSize.small;
   opts.weight = 500;
   opts.elideRight = false;
-  drawUiText(cr, label, fg, Rect{sx, r.y, tw + 4.0, r.h}, opts);
+  drawUiText(p, label, fg, Rect{sx, r.y, tw + 4.0, r.h}, opts);
 }
 
 } // namespace
@@ -336,7 +336,7 @@ uint64_t PackageManagerView::nextWakeupMs(uint64_t nowMs,
   if (pkgState.isBusy() || pkgState.status == lpkg::PackageStatus::Unknown ||
       pkgState.status == lpkg::PackageStatus::Checking ||
       hoverAnims_.running() || progressAnim_.running()) {
-    return framePending ? 50 : 0;
+    return framePending ? std::numeric_limits<uint64_t>::max() : 0;
   }
   if (isPromptOpen() && passwordFocused_ && !pkgState.passwordlessSudo) {
     uint64_t rem = 530 - (nowMs % 530);
@@ -345,17 +345,18 @@ uint64_t PackageManagerView::nextWakeupMs(uint64_t nowMs,
   return std::numeric_limits<uint64_t>::max();
 }
 
-CursorKind PackageManagerView::handleMotion(double x, double y, uint64_t nowMs,
-                                            bool &outHoverChanged) {
+ltk::wayland::CursorKind PackageManagerView::handleMotion(double x, double y,
+                                                          uint64_t nowMs,
+                                                          bool &outHoverChanged) {
   auto hit = hitTest(x, y);
   hoverAnims_.setHovered(hit.animId, nowMs);
   outHoverChanged = (hit.animId != lastHoveredAnimId_);
   lastHoveredAnimId_ = hit.animId;
   if (hit.kind == HitKind::PasswordInput)
-    return CursorKind::IBeam;
+    return ltk::wayland::CursorKind::Text;
   if (hit.kind != HitKind::None)
-    return CursorKind::Pointer;
-  return CursorKind::Default;
+    return ltk::wayland::CursorKind::Pointer;
+  return ltk::wayland::CursorKind::Default;
 }
 
 void PackageManagerView::handleLeave(uint64_t nowMs) {
@@ -433,12 +434,12 @@ bool PackageManagerView::handleButton(uint32_t btn, bool pressed, double x,
   case HitKind::RefreshBtn:
     pm.checkInstalled(spec_.packageName, true);
     break;
-  case HitKind::PasswordInput:
+  case HitKind::PasswordInput: {
     passwordFocused_ = true;
-    passwordInput_.selectAll();
-    passwordInput_.clearSelection();
-    passwordInput_.moveEnd(false, nowMs);
+    size_t endPos = passwordInput_.text().size();
+    passwordInput_.setSelection(endPos, endPos);
     break;
+  }
   case HitKind::PasswordEye:
     passwordVisible_ = !passwordVisible_;
     passwordFocused_ = true;
@@ -485,7 +486,7 @@ bool PackageManagerView::handleKey(uint32_t keysym, uint32_t mods,
   if (pkgState.passwordlessSudo)
     return false;
 
-  bool ctrl = (mods & kModCtrl) != 0;
+  bool ctrl = (mods & ltk::wayland::kModCtrl) != 0;
   // Never allow copying/cutting a masked password to clipboard.
   if (ctrl && !passwordVisible_ &&
       (keysym == XKB_KEY_c || keysym == XKB_KEY_C || keysym == XKB_KEY_x ||
@@ -505,7 +506,7 @@ bool PackageManagerView::handleKey(uint32_t keysym, uint32_t mods,
   return false;
 }
 
-void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
+void PackageManagerView::render(ltk::Painter &p, const AppearancePalette &ap,
                                 const Rect &area,
                                 const lpkg::PackageState &pkgState,
                                 uint64_t nowMs) {
@@ -520,9 +521,9 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
        pkgState.status == lpkg::PackageStatus::Checking)) {
     double totalH = 74.0 + 18.0 + 28.0 + 24.0 + 14.0 + 4.0;
     double y = std::max(area.y + 16.0, area.y + (area.h - totalH) * 0.5);
-    lui::drawExpressiveLoadingIndicator(cr, cx, y + 36.0, 34.0, nowMs,
-                                         ap.colors.colSecondaryContainer,
-                                         ap.colors.colOnSecondaryContainer);
+    drawExpressiveLoadingIndicator(p, cx, y + 36.0, 34.0, nowMs,
+                                   ap.colors.colSecondaryContainer,
+                                   ap.colors.colOnSecondaryContainer);
     y += 92.0;
 
     UiTextOptions tOpts;
@@ -530,7 +531,7 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     tOpts.sizePx = 19.0;
     tOpts.weight = 500;
     tOpts.align = Align::Center;
-    drawUiText(cr, spec_.displayName, ap.m3.m3onSurface,
+    drawUiText(p, spec_.displayName, ap.m3.m3onSurface,
                Rect{colX, y, cardW, 26.0}, tOpts);
     y += 30.0;
 
@@ -539,12 +540,12 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     dOpts.sizePx = ap.fontSize.small;
     dOpts.weight = 400;
     dOpts.align = Align::Center;
-    drawUiText(cr, "Checking package status\xE2\x80\xA6", ap.colors.colSubtext,
+    drawUiText(p, "Checking package status\xE2\x80\xA6", ap.colors.colSubtext,
                Rect{colX, y, cardW, 22.0}, dOpts);
     y += 32.0;
 
     double barW = std::min(200.0, cardW - 40.0);
-    drawProgressBar(cr, ap, cx - barW * 0.5, y, barW, 4.0, 0.0, true,
+    drawProgressBar(p, ap, cx - barW * 0.5, y, barW, 4.0, 0.0, true,
                     ap.colors.colPrimary, nowMs);
     return;
   }
@@ -582,8 +583,7 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     double totalH = 76.0 + 18.0 + 28.0 + 6.0 + 20.0 + 18.0 + stageCardH;
     double y = std::max(area.y + 16.0, area.y + (area.h - totalH) * 0.5);
 
-    lui::drawExpressiveLoadingIndicator(cr, cx, y + 38.0, 36.0, nowMs, indBg,
-                                         indFg);
+    drawExpressiveLoadingIndicator(p, cx, y + 38.0, 36.0, nowMs, indBg, indFg);
     y += 94.0;
 
     UiTextOptions titleOpts;
@@ -593,7 +593,7 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     titleOpts.align = Align::Center;
     std::string heading = (isInstall ? "Installing " : "Removing ") +
                           spec_.packageName;
-    drawUiText(cr, heading, ap.m3.m3onSurface, Rect{colX, y, cardW, 26.0},
+    drawUiText(p, heading, ap.m3.m3onSurface, Rect{colX, y, cardW, 26.0},
                titleOpts);
     y += 30.0;
 
@@ -602,21 +602,20 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     subOpts.sizePx = ap.fontSize.smallie;
     subOpts.weight = 400;
     subOpts.align = Align::Center;
-    drawUiText(cr, spec_.displayName, ap.colors.colSubtext,
+    drawUiText(p, spec_.displayName, ap.colors.colSubtext,
                Rect{colX, y, cardW, 20.0}, subOpts);
     y += 32.0;
 
     // Stage card
     Rect sc{colX, y, cardW, stageCardH};
-    lui::drawRoundedRect(cr, sc.x, sc.y, sc.w, sc.h, 16.0,
-                         ap.m3.m3surfaceContainerHigh,
-                         ap.colors.colOutlineVariant.withAlpha(0.35), 1.0);
+    p.fillRoundedRect(sc, CornerRadii::all(16.0), ap.m3.m3surfaceContainerHigh);
+    p.strokeRoundedRect(sc, CornerRadii::all(16.0),
+                        ap.colors.colOutlineVariant.withAlpha(0.35), 1.0);
 
     double px = sc.x + 16.0;
     double pw = sc.w - 32.0;
     double py = sc.y + 16.0;
 
-    // Stage icon + text + counter/pct badge
     std::string badge;
     if (prog.totalItems > 0 && prog.completedItems > 0) {
       badge = std::to_string(prog.completedItems) + " / " +
@@ -629,19 +628,19 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     double badgeW = 0.0;
     if (!badge.empty()) {
       badgeW =
-          measureUiText(cr, badge, ap.fontFamily.numbers, 12.0, 600).x + 16.0;
+          measureUiText(&p, badge, ap.fontFamily.numbers, 12.0, 600).x + 16.0;
       Rect br{px + pw - badgeW, py + 1.0, badgeW, 22.0};
-      lui::drawRoundedRect(cr, br.x, br.y, br.w, br.h, 11.0, activePillBg);
+      p.fillRoundedRect(br, CornerRadii::all(11.0), activePillBg);
       UiTextOptions bo;
       bo.family = ap.fontFamily.numbers;
       bo.sizePx = 12.0;
       bo.weight = 600;
       bo.align = Align::Center;
       bo.elideRight = false;
-      drawUiText(cr, badge, activePillFg, br, bo);
+      drawUiText(p, badge, activePillFg, br, bo);
     }
 
-    drawSymbol(cr, stageIcon(prog.stage), 19.0, accent, px + 10.0, py + 12.0,
+    drawSymbol(p, stageIcon(prog.stage), 19.0, accent, px + 10.0, py + 12.0,
                0.0);
     UiTextOptions stOpts;
     stOpts.family = ap.fontFamily.main;
@@ -650,19 +649,17 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     double stLabelW = pw - 28.0 - (badgeW > 0.0 ? badgeW + 8.0 : 0.0);
     std::string stLabel = prog.stageText.empty() ? lpkg::stageLabel(prog.stage)
                                                  : prog.stageText;
-    drawUiText(cr, stLabel, ap.m3.m3onSurface,
+    drawUiText(p, stLabel, ap.m3.m3onSurface,
                Rect{px + 28.0, py, std::max(40.0, stLabelW), 24.0}, stOpts);
     py += 36.0;
 
-    // Progress bar (determinate or indeterminate)
     bool indet = (prog.overallProgress < 0.0);
     double dispProgress = progressInit_ ? progressAnim_.value()
                                         : std::max(0.0, prog.overallProgress);
-    drawProgressBar(cr, ap, px, py, pw, 6.0, dispProgress, indet, accent,
+    drawProgressBar(p, ap, px, py, pw, 6.0, dispProgress, indet, accent,
                     nowMs);
     py += 20.0;
 
-    // Pipeline step pills
     static constexpr const char *kInstallSteps[] = {
         "Auth", "Sync", "Download", "Install", "Finish"};
     static constexpr const char *kRemoveSteps[] = {
@@ -681,17 +678,16 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
       Color pFg = current ? activePillFg
                           : (done ? accent : ap.colors.colSubtext);
       Rect pr{px + i * (pillW + gap), py, pillW, 24.0};
-      lui::drawRoundedRect(cr, pr.x, pr.y, pr.w, pr.h, 12.0, pBg);
+      p.fillRoundedRect(pr, CornerRadii::all(12.0), pBg);
       UiTextOptions po;
       po.family = ap.fontFamily.main;
       po.sizePx = 11.0;
       po.weight = current ? 600 : 450;
       po.align = Align::Center;
-      drawUiText(cr, steps[i], pFg, pr, po);
+      drawUiText(p, steps[i], pFg, pr, po);
     }
     py += 24.0;
 
-    // Active package / detail line
     if (detailH > 0.0) {
       py += 10.0;
       UiTextOptions detOpts;
@@ -700,38 +696,37 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
       detOpts.weight = 400;
       detOpts.wrap = true;
       detOpts.maxLines = 2;
-      drawUiText(cr, detailStr, ap.colors.colSubtext,
+      drawUiText(p, detailStr, ap.colors.colSubtext,
                  Rect{px, py, pw, detailH}, detOpts);
       py += detailH;
     }
 
-    // Expandable details log
     if (hasLog) {
       py += 8.0;
       std::string togLabel = showDetailsLog_ ? "Hide details" : "Details";
       double tw =
-          measureUiText(cr, togLabel, ap.fontFamily.main, 12.0, 500).x + 36.0;
+          measureUiText(&p, togLabel, ap.fontFamily.main, 12.0, 500).x + 36.0;
       Rect tr{px, py, std::min(pw, tw), 26.0};
-      drawRippleButton(cr, tr, 13.0, Color{0, 0, 0, 0},
+      drawRippleButton(p, tr, 13.0, Color{0, 0, 0, 0},
                        ap.colors.colOnSurface.withAlpha(0.08),
                        ap.colors.colOnSurface.withAlpha(0.14),
                        hoverAnims_.hover(kAnimToggleLog),
                        hoverAnims_.press(kAnimToggleLog));
-      drawSymbol(cr, showDetailsLog_ ? "expand_less" : "expand_more", 16.0,
+      drawSymbol(p, showDetailsLog_ ? "expand_less" : "expand_more", 16.0,
                  ap.colors.colSubtext, tr.x + 12.0, tr.y + tr.h * 0.5, 0.0);
       UiTextOptions to;
       to.family = ap.fontFamily.main;
       to.sizePx = 12.0;
       to.weight = 500;
       to.elideRight = false;
-      drawUiText(cr, togLabel, ap.colors.colSubtext,
+      drawUiText(p, togLabel, ap.colors.colSubtext,
                  Rect{tr.x + 24.0, tr.y, tr.w - 28.0, tr.h}, to);
       pushHit(HitKind::ToggleLogBtn, tr, kAnimToggleLog);
       py += 28.0;
 
       if (showDetailsLog_) {
         py += 8.0;
-        drawLogCard(cr, ap, px, py, pw, prog.recentLog);
+        drawLogCard(p, ap, px, py, pw, prog.recentLog);
       }
     }
     return;
@@ -805,10 +800,10 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
   double y = std::max(area.y + 16.0, area.y + (area.h - totalH) * 0.5);
 
   // Hero icon badge
-  drawMaterialShape(cr, MaterialShapeKind::PixelCircle, cx, y + 40.0, 80.0,
+  drawMaterialShape(p, MaterialShapeKind::PixelCircle, cx, y + 40.0, 80.0,
                     installed ? ap.colors.colPrimaryContainer
                               : ap.colors.colSecondaryContainer);
-  drawSymbol(cr, spec_.iconSymbol, 52.0,
+  drawSymbol(p, spec_.iconSymbol, 52.0,
              installed ? ap.colors.colOnPrimaryContainer
                        : ap.colors.colOnSecondaryContainer,
              cx, y + 40.0, 1.0);
@@ -824,21 +819,21 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     statusText = "Not installed \xC2\xB7 " + spec_.packageName;
   }
   double stW =
-      measureUiText(cr, statusText, ap.fontFamily.main, 12.0, 500).x + 36.0;
+      measureUiText(&p, statusText, ap.fontFamily.main, 12.0, 500).x + 36.0;
   stW = std::clamp(stW, 100.0, cardW);
   Rect pillR{cx - stW * 0.5, y, stW, 26.0};
   Color pillBg =
       installed ? ap.extra.m3successContainer : ap.m3.m3surfaceContainerHigh;
   Color pillFg =
       installed ? ap.extra.m3onSuccessContainer : ap.colors.colSubtext;
-  lui::drawRoundedRect(cr, pillR.x, pillR.y, pillR.w, pillR.h, 13.0, pillBg);
-  drawSymbol(cr, installed ? "check_circle" : "inventory_2", 15.0, pillFg,
+  p.fillRoundedRect(pillR, CornerRadii::all(13.0), pillBg);
+  drawSymbol(p, installed ? "check_circle" : "inventory_2", 15.0, pillFg,
              pillR.x + 15.0, pillR.y + pillR.h * 0.5, installed ? 1.0 : 0.0);
   UiTextOptions spOpts;
   spOpts.family = ap.fontFamily.main;
   spOpts.sizePx = 12.0;
   spOpts.weight = 500;
-  drawUiText(cr, statusText, pillFg,
+  drawUiText(p, statusText, pillFg,
              Rect{pillR.x + 26.0, pillR.y, pillR.w - 34.0, pillR.h}, spOpts);
   y += 36.0;
 
@@ -848,7 +843,7 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
   titleOpts.sizePx = 19.0;
   titleOpts.weight = 500;
   titleOpts.align = Align::Center;
-  drawUiText(cr, spec_.displayName,
+  drawUiText(p, spec_.displayName,
              installed ? ap.m3.m3onSurface : ap.m3.m3outline,
              Rect{colX, y, cardW, 26.0}, titleOpts);
   y += 26.0;
@@ -862,7 +857,7 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     dOpts.align = Align::Center;
     dOpts.wrap = true;
     dOpts.maxLines = 4;
-    drawUiText(cr, subtitle, ap.m3.m3outline,
+    drawUiText(p, subtitle, ap.m3.m3outline,
                Rect{colX + 6.0, y, cardW - 12.0, subH}, dOpts);
     y += subH;
   }
@@ -875,8 +870,8 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     Color bFg = hasErrorBanner ? ap.colors.colOnErrorContainer
                                : ap.extra.m3onSuccessContainer;
     Rect bR{colX, y, cardW, bannerH};
-    lui::drawRoundedRect(cr, bR.x, bR.y, bR.w, bR.h, 14.0, bBg);
-    drawSymbol(cr, hasErrorBanner ? "error" : "check_circle", 18.0, bFg,
+    p.fillRoundedRect(bR, CornerRadii::all(14.0), bBg);
+    drawSymbol(p, hasErrorBanner ? "error" : "check_circle", 18.0, bFg,
                bR.x + 18.0, bR.y + 10.0 + bannerTextH * 0.5, 0.0);
     UiTextOptions bOpts;
     bOpts.family = ap.fontFamily.main;
@@ -884,34 +879,34 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     bOpts.weight = 450;
     bOpts.wrap = true;
     bOpts.maxLines = 4;
-    drawUiText(cr,
+    drawUiText(p,
                hasErrorBanner ? pkgState.lastError : pkgState.lastSuccessMessage,
                bFg, Rect{bR.x + 34.0, bR.y + 10.0, bR.w - 68.0, bannerTextH},
                bOpts);
     Rect xR{bR.x + bR.w - 30.0, bR.y + 6.0, 24.0, 24.0};
-    drawRippleButton(cr, xR, 12.0, Color{0, 0, 0, 0}, bFg.withAlpha(0.12),
+    drawRippleButton(p, xR, 12.0, Color{0, 0, 0, 0}, bFg.withAlpha(0.12),
                      bFg.withAlpha(0.20),
                      hoverAnims_.hover(kAnimDismissFeedback),
                      hoverAnims_.press(kAnimDismissFeedback));
-    drawSymbol(cr, "close", 15.0, bFg, xR.x + 12.0, xR.y + 12.0, 0.0);
+    drawSymbol(p, "close", 15.0, bFg, xR.x + 12.0, xR.y + 12.0, 0.0);
     pushHit(HitKind::DismissFeedbackBtn, xR, kAnimDismissFeedback);
 
     if (hasLogForErr) {
       std::string logLbl = showDetailsLog_ ? "Hide log" : "Show log";
       double lw =
-          measureUiText(cr, logLbl, ap.fontFamily.main, 11.5, 500).x + 28.0;
+          measureUiText(&p, logLbl, ap.fontFamily.main, 11.5, 500).x + 28.0;
       Rect lr{bR.x + 30.0, bR.y + bannerTextH + 11.0, lw, 22.0};
-      drawRippleButton(cr, lr, 11.0, Color{0, 0, 0, 0}, bFg.withAlpha(0.12),
+      drawRippleButton(p, lr, 11.0, Color{0, 0, 0, 0}, bFg.withAlpha(0.12),
                        bFg.withAlpha(0.20), hoverAnims_.hover(kAnimToggleLog),
                        hoverAnims_.press(kAnimToggleLog));
-      drawSymbol(cr, showDetailsLog_ ? "expand_less" : "expand_more", 14.0, bFg,
+      drawSymbol(p, showDetailsLog_ ? "expand_less" : "expand_more", 14.0, bFg,
                  lr.x + 10.0, lr.y + 11.0, 0.0);
       UiTextOptions lto;
       lto.family = ap.fontFamily.main;
       lto.sizePx = 11.5;
       lto.weight = 500;
       lto.elideRight = false;
-      drawUiText(cr, logLbl, bFg, Rect{lr.x + 20.0, lr.y, lr.w - 24.0, lr.h},
+      drawUiText(p, logLbl, bFg, Rect{lr.x + 20.0, lr.y, lr.w - 24.0, lr.h},
                  lto);
       pushHit(HitKind::ToggleLogBtn, lr, kAnimToggleLog);
     }
@@ -919,7 +914,7 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     y += bannerH;
     if (errLogH > 0.0) {
       y += 8.0;
-      drawLogCard(cr, ap, colX, y, cardW, pkgState.progress.recentLog);
+      drawLogCard(p, ap, colX, y, cardW, pkgState.progress.recentLog);
       y += logCardHeight(pkgState.progress.recentLog);
     }
   }
@@ -927,7 +922,6 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
   y += 20.0;
 
   if (!isPromptOpen()) {
-    // --- Action buttons row ---
     constexpr double kBtnH = 40.0;
     constexpr double kGap = 8.0;
     constexpr double kRefreshW = 40.0;
@@ -935,32 +929,33 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     if (!installed) {
       std::string lbl = "Install " + spec_.packageName;
       double instW = std::min(cardW - kRefreshW - kGap,
-                              measurePillButtonWidth(cr, ap, lbl, true));
+                              measurePillButtonWidth(&p, ap, lbl, true));
       double rowW = instW + kGap + kRefreshW;
       double rx = cx - rowW * 0.5;
       Rect instR{rx, y, instW, kBtnH};
-      drawIconLabelPill(cr, ap, instR, "download", lbl, ap.colors.colPrimary,
+      drawIconLabelPill(p, ap, instR, "download", lbl, ap.colors.colPrimary,
                         ap.colors.colPrimaryHover, ap.colors.colPrimaryActive,
                         ap.colors.colOnPrimary, hoverAnims_.hover(kAnimInstall),
                         hoverAnims_.press(kAnimInstall));
       pushHit(HitKind::InstallBtn, instR, kAnimInstall);
 
       Rect refR{instR.x + instR.w + kGap, y, kRefreshW, kBtnH};
-      drawRippleButton(cr, refR, 20.0, ap.colors.colLayer2,
+      drawRippleButton(p, refR, 20.0, ap.colors.colLayer2,
                        ap.colors.colLayer2Hover, ap.colors.colLayer2Active,
                        hoverAnims_.hover(kAnimRefresh),
                        hoverAnims_.press(kAnimRefresh));
-      drawSymbol(cr, "refresh", 19.0, ap.colors.colOnLayer2, refR.x + 20.0,
+      drawSymbol(p, "refresh", 19.0, ap.colors.colOnLayer2, refR.x + 20.0,
                  refR.y + 20.0, 0.0);
       pushHit(HitKind::RefreshBtn, refR, kAnimRefresh);
     } else {
       bool hasLaunch = !spec_.launchLabel.empty();
-      double launchW = hasLaunch ? measurePillButtonWidth(cr, ap,
-                                                          spec_.launchLabel, true)
-                                 : 0.0;
-      double remW = measurePillButtonWidth(cr, ap, "Remove", true);
-      double rowW = (hasLaunch ? (launchW + kGap) : 0.0) + remW + kGap +
-                    kRefreshW;
+      double launchW = hasLaunch
+                           ? measurePillButtonWidth(&p, ap, spec_.launchLabel,
+                                                    true)
+                           : 0.0;
+      double remW = measurePillButtonWidth(&p, ap, "Remove", true);
+      double rowW =
+          (hasLaunch ? (launchW + kGap) : 0.0) + remW + kGap + kRefreshW;
       if (rowW > cardW) {
         double scale = cardW / rowW;
         launchW *= scale;
@@ -971,7 +966,7 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
       if (hasLaunch) {
         Rect lr{rx, y, launchW, kBtnH};
         drawIconLabelPill(
-            cr, ap, lr, "open_in_new", spec_.launchLabel, ap.colors.colPrimary,
+            p, ap, lr, "open_in_new", spec_.launchLabel, ap.colors.colPrimary,
             ap.colors.colPrimaryHover, ap.colors.colPrimaryActive,
             ap.colors.colOnPrimary, hoverAnims_.hover(kAnimLaunch),
             hoverAnims_.press(kAnimLaunch));
@@ -980,7 +975,7 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
       }
       Rect remR{rx, y, remW, kBtnH};
       drawIconLabelPill(
-          cr, ap, remR, "delete", "Remove", ap.colors.colErrorContainer,
+          p, ap, remR, "delete", "Remove", ap.colors.colErrorContainer,
           ap.colors.colErrorContainerHover, ap.colors.colErrorContainerActive,
           ap.colors.colOnErrorContainer, hoverAnims_.hover(kAnimRemove),
           hoverAnims_.press(kAnimRemove));
@@ -988,11 +983,11 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
       rx += remW + kGap;
 
       Rect refR{rx, y, kRefreshW, kBtnH};
-      drawRippleButton(cr, refR, 20.0, ap.colors.colLayer2,
+      drawRippleButton(p, refR, 20.0, ap.colors.colLayer2,
                        ap.colors.colLayer2Hover, ap.colors.colLayer2Active,
                        hoverAnims_.hover(kAnimRefresh),
                        hoverAnims_.press(kAnimRefresh));
-      drawSymbol(cr, "refresh", 19.0, ap.colors.colOnLayer2, refR.x + 20.0,
+      drawSymbol(p, "refresh", 19.0, ap.colors.colOnLayer2, refR.x + 20.0,
                  refR.y + 20.0, 0.0);
       pushHit(HitKind::RefreshBtn, refR, kAnimRefresh);
     }
@@ -1002,37 +997,35 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
   // --- INLINE SUDO PASSWORD / CONFIRMATION CARD ---
   const bool isInstall = (pendingAction_ == lpkg::PackageAction::Install);
   Rect pc{colX, y, cardW, promptH};
-  lui::drawRoundedRect(cr, pc.x, pc.y, pc.w, pc.h, 18.0,
-                       ap.m3.m3surfaceContainerHigh,
-                       ap.colors.colOutlineVariant.withAlpha(0.65), 1.0);
+  p.fillRoundedRect(pc, CornerRadii::all(18.0), ap.m3.m3surfaceContainerHigh);
+  p.strokeRoundedRect(pc, CornerRadii::all(18.0),
+                      ap.colors.colOutlineVariant.withAlpha(0.65), 1.0);
   double px = pc.x + 16.0;
   double pw = pc.w - 32.0;
   double py = pc.y + 16.0;
 
-  // Header row
-  drawSymbol(cr, "lock", 18.0,
+  drawSymbol(p, "lock", 18.0,
              isInstall ? ap.colors.colPrimary : ap.colors.colError, px + 9.0,
              py + 12.0, 0.0);
   UiTextOptions ho;
   ho.family = ap.fontFamily.title;
   ho.sizePx = ap.fontSize.normal;
   ho.weight = 500;
-  drawUiText(cr,
-             (isInstall ? "Install " : "Remove ") + spec_.packageName,
+  drawUiText(p, (isInstall ? "Install " : "Remove ") + spec_.packageName,
              ap.m3.m3onSurface, Rect{px + 26.0, py, pw - 26.0, 24.0}, ho);
   py += 34.0;
 
-  // Monospace command preview chip
-  std::string cmdPreview = (isInstall ? "sudo dnf install " : "sudo dnf remove ") +
-                           spec_.packageName;
+  std::string cmdPreview =
+      (isInstall ? "sudo dnf install " : "sudo dnf remove ") +
+      spec_.packageName;
   Rect chipR{px, py, pw, 30.0};
-  lui::drawRoundedRect(cr, chipR.x, chipR.y, chipR.w, chipR.h, 10.0,
-                       ap.m3.m3surfaceContainerLowest);
+  p.fillRoundedRect(chipR, CornerRadii::all(10.0),
+                    ap.m3.m3surfaceContainerLowest);
   UiTextOptions co;
   co.family = ap.fontFamily.monospace;
   co.sizePx = 12.0;
   co.weight = 450;
-  drawUiText(cr, cmdPreview, ap.colors.colSubtext,
+  drawUiText(p, cmdPreview, ap.colors.colSubtext,
              Rect{chipR.x + 12.0, chipR.y, chipR.w - 24.0, chipR.h}, co);
   py += 42.0;
 
@@ -1041,10 +1034,11 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     Color borderC = passwordFocused_
                         ? ap.colors.colPrimary
                         : ap.colors.colOutlineVariant.withAlpha(0.8);
-    lui::drawRoundedRect(cr, inpR.x, inpR.y, inpR.w, inpR.h, 12.0,
-                         ap.m3.m3surfaceContainerLowest, borderC,
-                         passwordFocused_ ? 1.5 : 1.0);
-    drawSymbol(cr, "key", 18.0, ap.colors.colSubtext, inpR.x + 19.0,
+    p.fillRoundedRect(inpR, CornerRadii::all(12.0),
+                      ap.m3.m3surfaceContainerLowest);
+    p.strokeRoundedRect(inpR, CornerRadii::all(12.0), borderC,
+                        passwordFocused_ ? 1.5 : 1.0);
+    drawSymbol(p, "key", 18.0, ap.colors.colSubtext, inpR.x + 19.0,
                inpR.y + inpR.h * 0.5, 0.0);
 
     std::string rawPwd = passwordInput_.text();
@@ -1055,13 +1049,12 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     Rect textR{inpR.x + 36.0, inpR.y, inpR.w - 76.0, inpR.h};
     passwordTextRect_ = textR;
 
-    // Keep caret visible inside textR with horizontal scroll.
     size_t curByte = std::min(passwordInput_.cursor(), rawPwd.size());
     std::string prefix = masked
                              ? makeBulletMask(utf8CodepointCount(rawPwd, curByte))
                              : rawPwd.substr(0, curByte);
     double caretX =
-        measureUiText(cr, prefix, ap.fontFamily.main, ap.fontSize.small, 400).x;
+        measureUiText(&p, prefix, ap.fontFamily.main, ap.fontSize.small, 400).x;
     if (caretX - passwordScrollX_ > textR.w - 4.0)
       passwordScrollX_ = caretX - textR.w + 8.0;
     if (caretX - passwordScrollX_ < 0.0)
@@ -1069,11 +1062,9 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     if (rawPwd.empty())
       passwordScrollX_ = 0.0;
 
-    cairo_save(cr);
-    cairo_rectangle(cr, textR.x, textR.y + 2.0, textR.w, textR.h - 4.0);
-    cairo_clip(cr);
+    p.save();
+    p.clipRect({textR.x, textR.y + 2.0, textR.w, textR.h - 4.0});
 
-    // Selection highlight
     if (passwordInput_.hasSelection() && !rawPwd.empty()) {
       size_t s0 = std::min(passwordInput_.selStart(), rawPwd.size());
       size_t s1 = std::min(passwordInput_.selEnd(), rawPwd.size());
@@ -1082,12 +1073,13 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
       std::string p1 = masked ? makeBulletMask(utf8CodepointCount(rawPwd, s1))
                               : rawPwd.substr(0, s1);
       double x0 =
-          measureUiText(cr, p0, ap.fontFamily.main, ap.fontSize.small, 400).x;
+          measureUiText(&p, p0, ap.fontFamily.main, ap.fontSize.small, 400).x;
       double x1 =
-          measureUiText(cr, p1, ap.fontFamily.main, ap.fontSize.small, 400).x;
-      lui::drawRoundedRect(cr, textR.x + x0 - passwordScrollX_, inpR.y + 9.0,
-                           std::max(2.0, x1 - x0), 24.0, 4.0,
-                           ap.colors.colPrimary.withAlpha(0.28));
+          measureUiText(&p, p1, ap.fontFamily.main, ap.fontSize.small, 400).x;
+      p.fillRoundedRect({textR.x + x0 - passwordScrollX_, inpR.y + 9.0,
+                         std::max(2.0, x1 - x0), 24.0},
+                        CornerRadii::all(4.0),
+                        ap.colors.colPrimary.withAlpha(0.28));
     }
 
     UiTextOptions popts;
@@ -1097,27 +1089,27 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     popts.elideRight = false;
     double drawW = std::max(
         textR.w + passwordScrollX_,
-        measureUiText(cr, dispPwd, ap.fontFamily.main, ap.fontSize.small, 400)
+        measureUiText(&p, dispPwd, ap.fontFamily.main, ap.fontSize.small, 400)
                 .x +
             12.0);
-    drawUiText(cr, dispPwd.empty() ? "sudo password" : dispPwd,
+    drawUiText(p, dispPwd.empty() ? "sudo password" : dispPwd,
                dispPwd.empty() ? ap.colors.colSubtext : ap.m3.m3onSurface,
                Rect{textR.x - passwordScrollX_, textR.y, drawW, textR.h}, popts);
 
     if (passwordFocused_ && (nowMs == 0 || (nowMs / 530) % 2 == 0)) {
       double cxPos = std::clamp(textR.x + caretX - passwordScrollX_, textR.x,
                                 textR.x + textR.w - 1.5);
-      lui::drawRoundedRect(cr, cxPos, inpR.y + 11.0, 1.5, 20.0, 0.75,
-                           ap.colors.colPrimary);
+      p.fillRoundedRect({cxPos, inpR.y + 11.0, 1.5, 20.0},
+                        CornerRadii::all(0.75), ap.colors.colPrimary);
     }
-    cairo_restore(cr);
+    p.restore();
 
     Rect eyeR{inpR.x + inpR.w - 36.0, inpR.y + 5.0, 32.0, 32.0};
-    drawRippleButton(cr, eyeR, 16.0, Color{0, 0, 0, 0},
+    drawRippleButton(p, eyeR, 16.0, Color{0, 0, 0, 0},
                      ap.colors.colLayer3Hover, ap.colors.colLayer3Active,
                      hoverAnims_.hover(kAnimPasswordEye),
                      hoverAnims_.press(kAnimPasswordEye));
-    drawSymbol(cr, passwordVisible_ ? "visibility_off" : "visibility", 18.0,
+    drawSymbol(p, passwordVisible_ ? "visibility_off" : "visibility", 18.0,
                ap.colors.colSubtext, eyeR.x + 16.0, eyeR.y + 16.0, 0.0);
 
     pushHit(HitKind::PasswordInput,
@@ -1129,7 +1121,7 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     npOpts.family = ap.fontFamily.main;
     npOpts.sizePx = ap.fontSize.smaller;
     npOpts.weight = 400;
-    drawUiText(cr, "Passwordless sudo detected \xE2\x80\x94 confirm to continue.",
+    drawUiText(p, "Passwordless sudo detected \xE2\x80\x94 confirm to continue.",
                ap.colors.colSubtext, Rect{px, py, pw, 24.0}, npOpts);
     py += 24.0;
   }
@@ -1142,7 +1134,7 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
     eo.weight = 450;
     eo.wrap = true;
     eo.maxLines = 3;
-    drawUiText(cr, promptErrMsg, ap.colors.colError,
+    drawUiText(p, promptErrMsg, ap.colors.colError,
                Rect{px + 2.0, py, pw - 4.0, promptErrH}, eo);
     py += promptErrH;
   }
@@ -1150,12 +1142,12 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
   py += 14.0;
   double btnH = 38.0;
   std::string confirmLbl = isInstall ? "Install" : "Remove";
-  double confirmW = measurePillButtonWidth(cr, ap, confirmLbl, false);
-  double cancelW = measurePillButtonWidth(cr, ap, "Cancel", false);
+  double confirmW = measurePillButtonWidth(&p, ap, confirmLbl, false);
+  double cancelW = measurePillButtonWidth(&p, ap, "Cancel", false);
   Rect confirmR{px + pw - confirmW, py, confirmW, btnH};
   Rect cancelR{confirmR.x - 8.0 - cancelW, py, cancelW, btnH};
 
-  drawIconLabelPill(cr, ap, cancelR, "", "Cancel", ap.colors.colLayer3,
+  drawIconLabelPill(p, ap, cancelR, "", "Cancel", ap.colors.colLayer3,
                     ap.colors.colLayer3Hover, ap.colors.colLayer3Active,
                     ap.colors.colOnLayer3, hoverAnims_.hover(kAnimCancel),
                     hoverAnims_.press(kAnimCancel));
@@ -1166,7 +1158,7 @@ void PackageManagerView::render(cairo_t *cr, const AppearancePalette &ap,
   Color cfAct =
       isInstall ? ap.colors.colPrimaryActive : ap.colors.colErrorActive;
   Color cfFg = isInstall ? ap.colors.colOnPrimary : ap.colors.colOnError;
-  drawIconLabelPill(cr, ap, confirmR, "", confirmLbl, cfBg, cfHov, cfAct, cfFg,
+  drawIconLabelPill(p, ap, confirmR, "", confirmLbl, cfBg, cfHov, cfAct, cfFg,
                     hoverAnims_.hover(kAnimConfirm),
                     hoverAnims_.press(kAnimConfirm));
   pushHit(HitKind::ConfirmBtn, confirmR, kAnimConfirm);

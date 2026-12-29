@@ -1,9 +1,9 @@
 #include "session/SessionScreen.hpp"
 
 #include "ui/BarPrimitives.hpp"
-#include "wayland/WlrLayerShellProtocol.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <csignal>
 #include <limits>
 #include <linux/input-event-codes.h>
@@ -37,11 +37,11 @@ constexpr double kWarnSpacing = 10.0;
 constexpr double kPillPadH = 15.0;
 constexpr double kPillPadV = 10.0;
 
-void drawDescriptionPill(cairo_t *cr, const AppearancePalette &ap,
+void drawDescriptionPill(ltk::Painter &p, const AppearancePalette &ap,
                          const std::string &text, double centerX, double y,
                          double forcedWidth, const Color &bg, const Color &fg,
                          Rect *outRect = nullptr) {
-  Vec2 tm = ui::measureUiText(cr, text, ap.fontFamily.main, ap.fontSize.small,
+  Vec2 tm = ui::measureUiText(&p, text, ap.fontFamily.main, ap.fontSize.small,
                               450);
   double pillH = tm.y + kPillPadV * 2.0;
   double targetW = tm.x + kPillPadH * 2.0;
@@ -50,26 +50,26 @@ void drawDescriptionPill(cairo_t *cr, const AppearancePalette &ap,
   if (outRect)
     *outRect = r;
 
-  lui::drawRoundedRect(cr, r.x, r.y, r.w, r.h, ap.rounding.normal, bg);
+  ltk::CornerRadii rad(ap.rounding.normal);
+  p.fillRoundedRect(r, rad, bg);
 
-  cairo_save(cr);
-  lui::roundedRectPath(cr, r.x, r.y, r.w, r.h, ap.rounding.normal);
-  cairo_clip(cr);
+  p.save();
+  p.clipRoundedRect(r, rad);
   ui::UiTextOptions opts;
   opts.family = ap.fontFamily.main;
   opts.sizePx = ap.fontSize.small;
   opts.weight = 450;
   opts.align = ui::Align::Center;
   opts.elideRight = false;
-  ui::drawUiText(cr, text, fg, r, opts);
-  cairo_restore(cr);
+  ui::drawUiText(p, text, fg, r, opts);
+  p.restore();
 }
 
 } // namespace
 
 const SessionActionSpec *sessionActions() { return kActions; }
 
-SessionLayout renderSessionScreen(cairo_t *cr, const BarServices &svc,
+SessionLayout renderSessionScreen(ltk::Painter &p, const BarServices &svc,
                                   int winW, int winH,
                                   const SessionViewState &vs) {
   SessionLayout layout{};
@@ -80,22 +80,18 @@ SessionLayout renderSessionScreen(cairo_t *cr, const BarServices &svc,
   // Exact SessionScreen.qml translucent background
   Color bg =
       Color::transparentize(ap.m3.m3background, ap.m3.darkmode ? 0.05 : 0.12);
-  cairo_save(cr);
-  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-  cairo_set_source_rgba(cr, bg.r, bg.g, bg.b, bg.a);
-  cairo_paint(cr);
-  cairo_restore(cr);
-  cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+  p.clear();
+  p.fillRect(Rect{0.0, 0.0, dw, dh}, bg);
 
   // Measure header block
   const std::string titleText = "Session";
   const std::string instLine1 = "Arrow keys to navigate, Enter to select";
   const std::string instLine2 = "Esc or click anywhere to cancel";
-  Vec2 titleM = ui::measureUiText(cr, titleText, ap.fontFamily.title,
+  Vec2 titleM = ui::measureUiText(&p, titleText, ap.fontFamily.title,
                                   ap.fontSize.title, 550);
-  Vec2 inst1M = ui::measureUiText(cr, instLine1, ap.fontFamily.main,
+  Vec2 inst1M = ui::measureUiText(&p, instLine1, ap.fontFamily.main,
                                   ap.fontSize.normal, 450);
-  Vec2 inst2M = ui::measureUiText(cr, instLine2, ap.fontFamily.main,
+  Vec2 inst2M = ui::measureUiText(&p, instLine2, ap.fontFamily.main,
                                   ap.fontSize.normal, 450);
   double titleH = std::ceil(titleM.y);
   double instLineH = std::ceil(std::max(inst1M.y, inst2M.y));
@@ -114,7 +110,7 @@ SessionLayout renderSessionScreen(cairo_t *cr, const BarServices &svc,
   // Measure subtitle DescriptionLabel height
   int safeFocused = std::clamp(vs.focusedIdx, 0, kActionCount - 1);
   const std::string subLabel = kActions[safeFocused].label;
-  Vec2 subM = ui::measureUiText(cr, subLabel, ap.fontFamily.main,
+  Vec2 subM = ui::measureUiText(&p, subLabel, ap.fontFamily.main,
                                 ap.fontSize.small, 450);
   double subPillH = subM.y + kPillPadV * 2.0;
 
@@ -130,7 +126,7 @@ SessionLayout renderSessionScreen(cairo_t *cr, const BarServices &svc,
   titleOpts.sizePx = ap.fontSize.title;
   titleOpts.weight = 550;
   titleOpts.align = ui::Align::Center;
-  ui::drawUiText(cr, titleText, ap.colors.colOnLayer0,
+  ui::drawUiText(p, titleText, ap.colors.colOnLayer0,
                  {0.0, colY, dw, titleH}, titleOpts);
 
   ui::UiTextOptions instOpts;
@@ -138,9 +134,9 @@ SessionLayout renderSessionScreen(cairo_t *cr, const BarServices &svc,
   instOpts.sizePx = ap.fontSize.normal;
   instOpts.weight = 450;
   instOpts.align = ui::Align::Center;
-  ui::drawUiText(cr, instLine1, ap.colors.colOnLayer0,
+  ui::drawUiText(p, instLine1, ap.colors.colOnLayer0,
                  {0.0, colY + titleH, dw, instLineH}, instOpts);
-  ui::drawUiText(cr, instLine2, ap.colors.colOnLayer0,
+  ui::drawUiText(p, instLine2, ap.colors.colOnLayer0,
                  {0.0, colY + titleH + instLineH, dw, instLineH}, instOpts);
 
   // Draw 4x2 grid of icon-only SessionActionButtons
@@ -170,14 +166,14 @@ SessionLayout renderSessionScreen(cairo_t *cr, const BarServices &svc,
                       : hov;
     Color iconCol = Color::mix(ap.m3.m3onPrimary, ap.colors.colOnLayer0, fgHi);
 
-    lui::drawRoundedRect(cr, rect.x, rect.y, rect.w, rect.h, r, btnBg);
-    ui::drawSymbol(cr, kActions[i].icon, 45.0, iconCol,
+    p.fillRoundedRect(rect, ltk::CornerRadii(r), btnBg);
+    ui::drawSymbol(p, kActions[i].icon, 45.0, iconCol,
                    rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
   }
 
   // Draw subtitle DescriptionLabel pill
   double subY = gridY + gridH + kColSpacing;
-  drawDescriptionPill(cr, ap, subLabel, centerX, subY, vs.subtitlePillW,
+  drawDescriptionPill(p, ap, subLabel, centerX, subY, vs.subtitlePillW,
                       ap.colors.colTooltip, ap.colors.colOnTooltip,
                       &layout.subtitleRect);
 
@@ -185,81 +181,137 @@ SessionLayout renderSessionScreen(cairo_t *cr, const BarServices &svc,
   double warnY = colY + totalContentH + kWarnSpacing;
   if (vs.downloadRunning) {
     Rect wr{};
-    drawDescriptionPill(cr, ap, kDownloadWarning, centerX, warnY, 0.0,
+    drawDescriptionPill(p, ap, kDownloadWarning, centerX, warnY, 0.0,
                         ap.m3.m3errorContainer, ap.m3.m3onErrorContainer, &wr);
     warnY += wr.h + kWarnSpacing;
   }
   if (vs.packageManagerRunning) {
-    drawDescriptionPill(cr, ap, kPkgMgrWarning, centerX, warnY, 0.0,
+    drawDescriptionPill(p, ap, kPkgMgrWarning, centerX, warnY, 0.0,
                         ap.m3.m3errorContainer, ap.m3.m3onErrorContainer);
   }
 
   // Hover tooltip (matching StyledToolTip in SessionActionButton.qml)
   if (vs.hoveredIdx >= 0 && vs.hoveredIdx < kActionCount) {
     const Rect &hr = layout.buttonRects[vs.hoveredIdx];
-    ui::drawStyledTooltip(cr, ap, kActions[vs.hoveredIdx].label,
+    ui::drawStyledTooltip(p, ap, kActions[vs.hoveredIdx].label,
                           hr.x + hr.w * 0.5, hr.y + hr.h + 6.0, true, 320.0);
   }
 
   return layout;
 }
 
-SessionScreen::SessionScreen(WaylandApp &wl, BarServices &svc)
-    : wl_(wl), svc_(svc), surface_(wl) {
-  surface_.onRender = [this](cairo_t *cr, int w, int h) { render(cr, w, h); };
+SessionScreen::SessionScreen(ltk::wayland::AppLoop &wl, BarServices &svc)
+    : wl_(wl), svc_(svc), surface_(wl), host_(wl, surface_, svc.cfg.theme()) {
+  host_.setBuild([this](ltk::UiContext &ui) {
+    if (!open_)
+      return;
+    const double baseR = svc_.cfg.appearance().rounding.verylarge;
+    vs_.focusedIdx = focusedIdx_;
+    vs_.hoveredIdx = hoveredIdx_;
+    vs_.pressedIdx = pressedIdx_;
+    vs_.keyboardDownIdx = keyboardDownIdx_;
+    vs_.downloadRunning = downloadRunning_;
+    vs_.packageManagerRunning = packageManagerRunning_;
+    std::string gen = std::to_string(openGen_);
+    for (int i = 0; i < kActionCount; ++i) {
+      double initR = (i == 0) ? 60.0 : baseR;
+      double tgtR = (i == focusedIdx_ || i == pressedIdx_) ? 60.0 : baseR;
+      vs_.radii[i] = ui.animateFrom("r_" + gen + "_" + std::to_string(i), initR,
+                                    tgtR, motion::spatialFast());
+      vs_.hovers[i] =
+          ui.animateFrom("h_" + gen + "_" + std::to_string(i), 0.0,
+                         (i == hoveredIdx_) ? 1.0 : 0.0,
+                         motion::effectsDefault());
+    }
+    double tgtPillW = measureSubtitleTargetW(focusedIdx_);
+    vs_.subtitlePillW = ui.animateFrom("pillW_" + gen, tgtPillW, tgtPillW,
+                                       motion::spatialDefault());
 
-  surface_.onPointerMotion = [this](double x, double y) {
+    ui.canvas(
+        ltk::SizeSpec::Fill(), ltk::SizeSpec::Fill(),
+        [this](ltk::Painter &p, ltk::Rect r) {
+          lastLayout_ = renderSessionScreen(p, svc_,
+                                            static_cast<int>(std::round(r.w)),
+                                            static_cast<int>(std::round(r.h)),
+                                            vs_);
+        },
+        "session_canvas");
+  });
+
+  auto hostPaint = surface_.onPaint;
+  surface_.onPaint = [this, hostPaint = std::move(hostPaint)](
+                         const ltk::wayland::PixelBufferView &buf) {
+    if (hostPaint)
+      hostPaint(buf);
+    if (pointerInside_)
+      wl_.setCursor(desiredCursor_);
+  };
+
+  surface_.onPointerEnter = [this](double x, double y) {
+    pointerInside_ = true;
     int idx = hitAction(x, y);
     if (idx != hoveredIdx_) {
-      uint64_t now = steadyNowMs();
       hoveredIdx_ = idx;
-      hoverAnims_.setHovered(idx >= 0 ? idx + 1 : 0, now);
-      wl_.setCursor(idx >= 0 ? CursorKind::Pointer : CursorKind::Default);
-      surface_.requestFrame();
+      desiredCursor_ = idx >= 0 ? ltk::wayland::CursorKind::Pointer
+                                : ltk::wayland::CursorKind::Default;
+      wl_.setCursor(desiredCursor_);
+      requestRedraw();
     }
   };
 
-  surface_.onPointerLeave = [this]() {
-    uint64_t now = steadyNowMs();
+  host_.onBeforePointerMotion = [this](double x, double y) {
+    pointerInside_ = true;
+    int idx = hitAction(x, y);
+    if (idx != hoveredIdx_) {
+      hoveredIdx_ = idx;
+      desiredCursor_ = idx >= 0 ? ltk::wayland::CursorKind::Pointer
+                                : ltk::wayland::CursorKind::Default;
+      wl_.setCursor(desiredCursor_);
+      requestRedraw();
+    }
+    return true;
+  };
+
+  host_.onBeforePointerLeave = [this]() {
+    pointerInside_ = false;
     if (hoveredIdx_ != -1) {
       hoveredIdx_ = -1;
-      hoverAnims_.onPointerLeave(now);
-      wl_.setCursor(CursorKind::Default);
-      surface_.requestFrame();
+      desiredCursor_ = ltk::wayland::CursorKind::Default;
+      wl_.setCursor(desiredCursor_);
+      requestRedraw();
     }
   };
 
-  surface_.onPointerButton = [this](uint32_t btn, bool pressed, double x,
-                                    double y, uint32_t) {
-    if (btn != BTN_LEFT)
-      return;
-    uint64_t now = steadyNowMs();
-    const double baseR = svc_.cfg.appearance().rounding.verylarge;
-    if (pressed) {
-      int idx = hitAction(x, y);
-      if (idx >= 0) {
-        pressedIdx_ = idx;
-        radiusAnims_[idx].animateTo(60.0, motion::spatialFast(), now);
-        surface_.requestFrame();
-      } else {
-        close();
-      }
-    } else if (pressedIdx_ >= 0) {
-      int idx = pressedIdx_;
-      pressedIdx_ = -1;
-      int releaseIdx = hitAction(x, y);
-      if (releaseIdx == idx) {
-        close();
-        triggerAction(idx);
-      } else {
-        double targetR = (focusedIdx_ == idx) ? 60.0 : baseR;
-        radiusAnims_[idx].animateTo(targetR, motion::spatialFast(), now);
-        surface_.requestFrame();
-      }
-    }
-  };
+  host_.onBeforePointerButton =
+      [this](const ltk::wayland::PointerButtonEvent &ev) {
+        if (ev.button != BTN_LEFT)
+          return true;
+        if (ev.pressed) {
+          int idx = hitAction(ev.x, ev.y);
+          if (idx >= 0) {
+            pressedIdx_ = idx;
+            requestRedraw();
+          } else {
+            close();
+          }
+        } else if (pressedIdx_ >= 0) {
+          int idx = pressedIdx_;
+          pressedIdx_ = -1;
+          int releaseIdx = hitAction(ev.x, ev.y);
+          if (releaseIdx == idx) {
+            close();
+            triggerAction(idx);
+          } else {
+            requestRedraw();
+          }
+        }
+        return true;
+      };
 
-  surface_.onKey = [this](uint32_t keysym, uint32_t, const std::string &) {
+  host_.onBeforeKey = [this](const ltk::wayland::KeyEvent &ev) {
+    if (!ev.pressed)
+      return true;
+    uint32_t keysym = ev.keysym;
     if (keysym == XKB_KEY_Escape) {
       close();
     } else if (keysym == XKB_KEY_Left) {
@@ -283,12 +335,13 @@ SessionScreen::SessionScreen(WaylandApp &wl, BarServices &svc)
       close();
       triggerAction(idx);
     }
+    return true;
   };
 }
 
 SessionScreen::~SessionScreen() { surface_.destroy(); }
 
-OutputInfo *SessionScreen::resolveFocusedOutput() const {
+ltk::wayland::OutputInfo *SessionScreen::resolveFocusedOutput() const {
   std::string monName = svc_.hyprland.activeWorkspaceMonitor();
   if (!monName.empty()) {
     for (const auto &out : wl_.outputs()) {
@@ -311,15 +364,7 @@ void SessionScreen::setFocused(int nextIdx) {
   int clamped = std::clamp(nextIdx, 0, kActionCount - 1);
   if (clamped == focusedIdx_)
     return;
-  uint64_t now = steadyNowMs();
-  const double baseR = svc_.cfg.appearance().rounding.verylarge;
   focusedIdx_ = clamped;
-  for (int i = 0; i < kActionCount; ++i) {
-    radiusAnims_[i].animateTo((i == focusedIdx_) ? 60.0 : baseR,
-                              motion::spatialFast(), now);
-  }
-  pillWAnim_.animateTo(measureSubtitleTargetW(focusedIdx_),
-                       motion::spatialDefault(), now);
   requestRedraw();
 }
 
@@ -332,27 +377,24 @@ void SessionScreen::open() {
   hoveredIdx_ = -1;
   pressedIdx_ = -1;
   keyboardDownIdx_ = -1;
+  pointerInside_ = false;
+  desiredCursor_ = ltk::wayland::CursorKind::Default;
   downloadRunning_ = false;
   packageManagerRunning_ = false;
 
-  const double baseR = svc_.cfg.appearance().rounding.verylarge;
-  for (int i = 0; i < kActionCount; ++i) {
-    radiusAnims_[i].setImmediate((i == 0) ? 60.0 : baseR);
-  }
-  hoverAnims_.clear();
-  pillWAnim_.setImmediate(measureSubtitleTargetW(0));
-
-  OutputInfo *targetOut = resolveFocusedOutput();
-  uint32_t anchors = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
-                     ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                     ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
-                     ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
-  surface_.create(targetOut ? targetOut->output : nullptr,
-                  ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, anchors, 0, 0,
-                  "quickshell:session",
-                  ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE, -1, 0,
-                  0, 0, 0);
-  surface_.requestFrame();
+  ltk::wayland::OutputInfo *targetOut = resolveFocusedOutput();
+  ltk::wayland::LayerSurfaceConfig lcfg;
+  lcfg.output = targetOut ? targetOut->output : nullptr;
+  lcfg.layer = ltk::wayland::Layer::Overlay;
+  lcfg.anchor = ltk::wayland::Anchor::Top | ltk::wayland::Anchor::Bottom |
+                ltk::wayland::Anchor::Left | ltk::wayland::Anchor::Right;
+  lcfg.width = 0;
+  lcfg.height = 0;
+  lcfg.ns = "quickshell:session";
+  lcfg.keyboard = ltk::wayland::KeyboardInteractivity::Exclusive;
+  lcfg.exclusiveZone = -1;
+  surface_.create(lcfg);
+  host_.requestRedraw();
 
   svc_.runner.runAsync(
       {"bash", "-c",
@@ -384,8 +426,9 @@ void SessionScreen::close() {
   hoveredIdx_ = -1;
   pressedIdx_ = -1;
   keyboardDownIdx_ = -1;
-  hoverAnims_.clear();
-  wl_.setCursor(CursorKind::Default);
+  pointerInside_ = false;
+  desiredCursor_ = ltk::wayland::CursorKind::Default;
+  wl_.setCursor(ltk::wayland::CursorKind::Default);
   surface_.destroy();
 }
 
@@ -396,33 +439,15 @@ void SessionScreen::toggle() {
     open();
 }
 
-void SessionScreen::tick(uint64_t nowMs) {
-  if (!open_)
-    return;
-  bool dirty = false;
-  for (int i = 0; i < kActionCount; ++i)
-    dirty |= radiusAnims_[i].update(nowMs);
-  dirty |= hoverAnims_.tick(nowMs, true);
-  dirty |= pillWAnim_.update(nowMs);
-  if (dirty)
-    surface_.requestFrame();
-}
+void SessionScreen::tick(uint64_t) {}
 
 uint64_t SessionScreen::nextWakeupMs(uint64_t) const {
-  if (!open_)
-    return std::numeric_limits<uint64_t>::max();
-  for (int i = 0; i < kActionCount; ++i) {
-    if (radiusAnims_[i].running())
-      return surface_.isFramePending() ? 50 : 0;
-  }
-  if (hoverAnims_.running() || pillWAnim_.running())
-    return surface_.isFramePending() ? 50 : 0;
   return std::numeric_limits<uint64_t>::max();
 }
 
 void SessionScreen::requestRedraw() {
   if (open_ && surface_.isCreated())
-    surface_.requestFrame();
+    host_.requestRedraw();
 }
 
 void SessionScreen::closeAllWindows() {
@@ -480,22 +505,6 @@ int SessionScreen::hitAction(double x, double y) const {
     }
   }
   return -1;
-}
-
-void SessionScreen::render(cairo_t *cr, int w, int h) {
-  SessionViewState vs;
-  vs.focusedIdx = focusedIdx_;
-  vs.hoveredIdx = hoveredIdx_;
-  vs.pressedIdx = pressedIdx_;
-  vs.keyboardDownIdx = keyboardDownIdx_;
-  for (int i = 0; i < kActionCount; ++i) {
-    vs.radii[i] = radiusAnims_[i].value();
-    vs.hovers[i] = hoverAnims_.hover(i + 1);
-  }
-  vs.subtitlePillW = pillWAnim_.value();
-  vs.downloadRunning = downloadRunning_;
-  vs.packageManagerRunning = packageManagerRunning_;
-  lastLayout_ = renderSessionScreen(cr, svc_, w, h, vs);
 }
 
 } // namespace lbar::session

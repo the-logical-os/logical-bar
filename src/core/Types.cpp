@@ -346,6 +346,103 @@ double parseHexLuminance(const Color &c) {
   return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 }
 
+bool AppearancePalette::applyColorToken(std::string_view key,
+                                        const Color &c) {
+  std::string k;
+  k.reserve(key.size());
+  for (char ch : key) {
+    if (ch == '_' || ch == '-')
+      continue;
+    k.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+  }
+  if (k.rfind("m3", 0) == 0 && k.size() > 2)
+    k.erase(0, 2);
+
+  if (k == "background")
+    m3.m3background = c;
+  else if (k == "onbackground")
+    m3.m3onBackground = c;
+  else if (k == "surface")
+    m3.m3surface = c;
+  else if (k == "surfacebright")
+    m3.m3surfaceBright = c;
+  else if (k == "surfacecontainerlowest")
+    m3.m3surfaceContainerLowest = c;
+  else if (k == "surfacecontainerlow")
+    m3.m3surfaceContainerLow = c;
+  else if (k == "surfacecontainer")
+    m3.m3surfaceContainer = c;
+  else if (k == "surfacecontainerhigh")
+    m3.m3surfaceContainerHigh = c;
+  else if (k == "surfacecontainerhighest")
+    m3.m3surfaceContainerHighest = c;
+  else if (k == "onsurface")
+    m3.m3onSurface = c;
+  else if (k == "onsurfacevariant")
+    m3.m3onSurfaceVariant = c;
+  else if (k == "inversesurface")
+    m3.m3inverseSurface = c;
+  else if (k == "inverseonsurface")
+    m3.m3inverseOnSurface = c;
+  else if (k == "outline")
+    m3.m3outline = c;
+  else if (k == "outlinevariant")
+    m3.m3outlineVariant = c;
+  else if (k == "shadow")
+    m3.m3shadow = c;
+  else if (k == "primary")
+    m3.m3primary = c;
+  else if (k == "onprimary")
+    m3.m3onPrimary = c;
+  else if (k == "primarycontainer")
+    m3.m3primaryContainer = c;
+  else if (k == "onprimarycontainer")
+    m3.m3onPrimaryContainer = c;
+  else if (k == "secondary")
+    m3.m3secondary = c;
+  else if (k == "onsecondary")
+    m3.m3onSecondary = c;
+  else if (k == "secondarycontainer")
+    m3.m3secondaryContainer = c;
+  else if (k == "onsecondarycontainer")
+    m3.m3onSecondaryContainer = c;
+  else if (k == "tertiary")
+    m3.m3tertiary = c;
+  else if (k == "ontertiary")
+    m3.m3onTertiary = c;
+  else if (k == "tertiarycontainer")
+    m3.m3tertiaryContainer = c;
+  else if (k == "ontertiarycontainer")
+    m3.m3onTertiaryContainer = c;
+  else if (k == "error")
+    m3.m3error = c;
+  else if (k == "onerror")
+    m3.m3onError = c;
+  else if (k == "errorcontainer")
+    m3.m3errorContainer = c;
+  else if (k == "onerrorcontainer")
+    m3.m3onErrorContainer = c;
+  else if (k == "surfacedim")
+    extra.m3surfaceDim = c;
+  else if (k == "surfacevariant")
+    extra.m3surfaceVariant = c;
+  else if (k == "scrim")
+    extra.m3scrim = c;
+  else if (k == "surfacetint")
+    extra.m3surfaceTint = c;
+  else if (k == "success")
+    extra.m3success = c;
+  else if (k == "onsuccess")
+    extra.m3onSuccess = c;
+  else if (k == "successcontainer")
+    extra.m3successContainer = c;
+  else if (k == "onsuccesscontainer")
+    extra.m3onSuccessContainer = c;
+  else
+    return false;
+  return true;
+}
+
 void AppearancePalette::applyBaselineScheme(bool dark) {
   m3.darkmode = dark;
   if (dark) {
@@ -612,51 +709,107 @@ void AppearancePalette::recompute(bool extraBackgroundTint,
                          : sizes.baseBarHeight;
   sizes.barCenterSideModuleWidth = barVerbose ? 360.0 : 140.0;
 
-  // Sync lui::Theme for lui::drawCard, etc.
-  luiTheme.m3 = m3;
-  lui::ThemeConfig cfg;
-  cfg.extraBackgroundTint = extraBackgroundTint;
-  cfg.transparencyEnable = transparencyEnable;
-  cfg.transparencyAutomatic = transparencyAutomatic;
-  cfg.backgroundTransparency = manualBgTransparency;
-  cfg.contentTransparency = manualContentTransparency;
-  cfg.fontMain = fontFamily.main;
-  luiTheme.recomputeColors(cfg, wallpaperVibrancy);
-  luiTheme.fontMain = fontFamily.main;
-  luiTheme.fontMono = fontFamily.monospace;
-  luiTheme.fontIconMaterial = fontFamily.iconMaterial;
-  luiTheme.roundingVerySmall = rounding.verysmall;
-  luiTheme.roundingSmall = rounding.small;
-  luiTheme.roundingNormal = rounding.normal;
-  luiTheme.roundingLarge = rounding.large;
-  luiTheme.roundingFull = rounding.full;
-  luiTheme.fontSmallest = fontSize.smallest;
-  luiTheme.fontSmaller = fontSize.smaller;
-  luiTheme.fontSmall = fontSize.small;
-  luiTheme.fontNormal = fontSize.normal;
-  luiTheme.fontLarger = fontSize.larger;
-  // Override key luiTheme.colors to match exact Appearance.qml values
-  luiTheme.colors.colLayer0Base = colors.colLayer0Base;
-  luiTheme.colors.colLayer0 = colors.colLayer0;
-  luiTheme.colors.colOnLayer0 = colors.colOnLayer0;
-  luiTheme.colors.colLayer0Border = colors.colLayer0Border;
-  luiTheme.colors.colLayer1Base = colors.colLayer1Base;
-  luiTheme.colors.colLayer1 = colors.colLayer1;
-  luiTheme.colors.colOnLayer1 = colors.colOnLayer1;
-  luiTheme.colors.colLayer1Hover = colors.colLayer1Hover;
-  luiTheme.colors.colLayer1Active = colors.colLayer1Active;
-  luiTheme.colors.colLayer2Base = colors.colLayer2Base;
-  luiTheme.colors.colLayer2 = colors.colLayer2;
-  luiTheme.colors.colPrimary = colors.colPrimary;
-  luiTheme.colors.colOnPrimary = colors.colOnPrimary;
-  luiTheme.colors.colSecondaryContainer = colors.colSecondaryContainer;
-  luiTheme.colors.colOnSecondaryContainer = colors.colOnSecondaryContainer;
-  luiTheme.colors.colOnSurfaceVariant = colors.colOnSurfaceVariant;
-  luiTheme.colors.colTooltip = colors.colTooltip;
-  luiTheme.colors.colOnTooltip = colors.colOnTooltip;
-  luiTheme.colors.colShadow = colors.colShadow;
-  luiTheme.colors.colOutlineVariant = colors.colOutlineVariant;
-  luiTheme.colors.colError = colors.colError;
+  // Sync ltk::Theme for SurfaceHost / UiContext / Painter
+  ltkTheme.darkMode = m3.darkmode;
+  ltkTheme.background = m3.m3background;
+  ltkTheme.onBackground = m3.m3onBackground;
+  ltkTheme.surface = m3.m3surface;
+  ltkTheme.surfaceDim = extra.m3surfaceDim;
+  ltkTheme.surfaceBright = m3.m3surfaceBright;
+  ltkTheme.surfaceContainerLowest = m3.m3surfaceContainerLowest;
+  ltkTheme.surfaceContainerLow = m3.m3surfaceContainerLow;
+  ltkTheme.surfaceContainer = m3.m3surfaceContainer;
+  ltkTheme.surfaceContainerHigh = m3.m3surfaceContainerHigh;
+  ltkTheme.surfaceContainerHighest = m3.m3surfaceContainerHighest;
+  ltkTheme.onSurface = m3.m3onSurface;
+  ltkTheme.onSurfaceVariant = m3.m3onSurfaceVariant;
+  ltkTheme.inverseSurface = m3.m3inverseSurface;
+  ltkTheme.inverseOnSurface = m3.m3inverseOnSurface;
+  ltkTheme.outline = m3.m3outline;
+  ltkTheme.outlineVariant = m3.m3outlineVariant;
+  ltkTheme.shadow = m3.m3shadow;
+  ltkTheme.scrim = colors.colScrim;
+  ltkTheme.primary = m3.m3primary;
+  ltkTheme.onPrimary = m3.m3onPrimary;
+  ltkTheme.primaryContainer = m3.m3primaryContainer;
+  ltkTheme.onPrimaryContainer = m3.m3onPrimaryContainer;
+  ltkTheme.secondary = m3.m3secondary;
+  ltkTheme.onSecondary = m3.m3onSecondary;
+  ltkTheme.secondaryContainer = m3.m3secondaryContainer;
+  ltkTheme.onSecondaryContainer = m3.m3onSecondaryContainer;
+  ltkTheme.tertiary = m3.m3tertiary;
+  ltkTheme.onTertiary = m3.m3onTertiary;
+  ltkTheme.tertiaryContainer = m3.m3tertiaryContainer;
+  ltkTheme.onTertiaryContainer = m3.m3onTertiaryContainer;
+  ltkTheme.error = m3.m3error;
+  ltkTheme.onError = m3.m3onError;
+  ltkTheme.errorContainer = m3.m3errorContainer;
+  ltkTheme.onErrorContainer = m3.m3onErrorContainer;
+  ltkTheme.success = extra.m3success;
+  ltkTheme.onSuccess = extra.m3onSuccess;
+  ltkTheme.successContainer = extra.m3successContainer;
+  ltkTheme.onSuccessContainer = extra.m3onSuccessContainer;
+
+  ltk::ThemeOptions opts;
+  opts.extraBackgroundTint = extraBackgroundTint;
+  opts.transparencyEnable = transparencyEnable;
+  opts.transparencyAutomatic = transparencyAutomatic;
+  opts.backgroundTransparency = manualBgTransparency;
+  opts.contentTransparency = manualContentTransparency;
+  opts.wallpaperVibrancy = wallpaperVibrancy;
+  opts.fontMain = fontFamily.main;
+  opts.fontMono = fontFamily.monospace;
+  opts.fontIcon = fontFamily.iconMaterial;
+  ltkTheme.recomputeDerived(opts);
+
+  ltkTheme.subtext = colors.colSubtext;
+  ltkTheme.layer0Base = colors.colLayer0Base;
+  ltkTheme.layer0 = colors.colLayer0;
+  ltkTheme.onLayer0 = colors.colOnLayer0;
+  ltkTheme.layer0Hover = colors.colLayer0Hover;
+  ltkTheme.layer0Active = colors.colLayer0Active;
+  ltkTheme.layer0Border = colors.colLayer0Border;
+  ltkTheme.layer1Base = colors.colLayer1Base;
+  ltkTheme.layer1 = colors.colLayer1;
+  ltkTheme.onLayer1 = colors.colOnLayer1;
+  ltkTheme.onLayer1Inactive = colors.colOnLayer1Inactive;
+  ltkTheme.layer1Hover = colors.colLayer1Hover;
+  ltkTheme.layer1Active = colors.colLayer1Active;
+  ltkTheme.layer2Base = colors.colLayer2Base;
+  ltkTheme.layer2 = colors.colLayer2;
+  ltkTheme.onLayer2 = colors.colOnLayer2;
+  ltkTheme.layer2Hover = colors.colLayer2Hover;
+  ltkTheme.layer2Active = colors.colLayer2Active;
+  ltkTheme.layer3Base = colors.colLayer3Base;
+  ltkTheme.layer3 = colors.colLayer3;
+  ltkTheme.onLayer3 = colors.colOnLayer3;
+  ltkTheme.layer3Hover = colors.colLayer3Hover;
+  ltkTheme.layer3Active = colors.colLayer3Active;
+  ltkTheme.primaryHover = colors.colPrimaryHover;
+  ltkTheme.primaryActive = colors.colPrimaryActive;
+  ltkTheme.tooltip = colors.colTooltip;
+  ltkTheme.onTooltip = colors.colOnTooltip;
+  ltkTheme.shadowSoft = colors.colShadow;
+
+  ltkTheme.radiusUnsharpen = rounding.unsharpen;
+  ltkTheme.radiusXs = rounding.verysmall;
+  ltkTheme.radiusSm = rounding.small;
+  ltkTheme.radiusMd = rounding.normal;
+  ltkTheme.radiusLg = rounding.large;
+  ltkTheme.radiusXl = rounding.verylarge;
+  ltkTheme.radiusFull = rounding.full;
+
+  ltkTheme.fontMain = fontFamily.main;
+  ltkTheme.fontMono = fontFamily.monospace;
+  ltkTheme.fontIcon = fontFamily.iconMaterial;
+  ltkTheme.fontSmallest = fontSize.smallest;
+  ltkTheme.fontSmaller = fontSize.smaller;
+  ltkTheme.fontSmallie = fontSize.smallie;
+  ltkTheme.fontSmall = fontSize.small;
+  ltkTheme.fontNormal = fontSize.normal;
+  ltkTheme.fontLarge = fontSize.large;
+  ltkTheme.fontLarger = fontSize.larger;
+  ltkTheme.fontTitle = fontSize.title;
 }
 
 } // namespace lbar

@@ -2,8 +2,6 @@
 
 #include "ui/BarPrimitives.hpp"
 
-#include <logical-ui/LogicalUI.hpp>
-
 #include <algorithm>
 #include <cmath>
 
@@ -25,7 +23,7 @@ void pushHit(SidebarLeftViewState &vs, SlHitKind kind, const Rect &r,
   vs.hits.push_back({kind, r, index, strData, animId});
 }
 
-void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
+void drawTranslator(ltk::Painter &p, const BarServices &svc, const Rect &area,
                     SidebarLeftViewState &vs) {
   const auto &ap = svc.cfg.appearance();
   const auto &tr = svc.translator;
@@ -36,20 +34,19 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
   auto drawLangBtn = [&](double y, const std::string &lang,
                          const std::string &prevLang, double switchFrac,
                          SlHitKind kind) {
-    double bw = ui::measureUiText(cr, lang, ap.fontFamily.main,
+    double bw = ui::measureUiText(&p, lang, ap.fontFamily.main,
                                   ap.fontSize.small, 500)
                     .x +
                 46.0;
     bw = std::clamp(bw, 96.0, iw);
     Rect r{ix, y, bw, 34.0};
     int aid = slAnimId(kind);
-    ui::drawRippleButton(cr, r, 17.0, ap.colors.colLayer2,
+    ui::drawRippleButton(p, r, 17.0, ap.colors.colLayer2,
                          ap.colors.colLayer2Hover, ap.colors.colLayer2Active,
                          vs.hoverAnims.hover(aid), vs.hoverAnims.press(aid));
     Rect textR{r.x + 14.0, r.y, r.w - 40.0, r.h};
-    cairo_save(cr);
-    cairo_rectangle(cr, textR.x, r.y + 2.0, textR.w, r.h - 4.0);
-    cairo_clip(cr);
+    p.save();
+    p.clipRect(Rect{textR.x, r.y + 2.0, textR.w, r.h - 4.0});
     double f = std::clamp(switchFrac, 0.0, 1.0);
     if (f < 0.999 && !prevLang.empty()) {
       ui::UiTextOptions oldOpts;
@@ -57,7 +54,7 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
       oldOpts.sizePx = ap.fontSize.small;
       oldOpts.weight = 500;
       oldOpts.alpha = 1.0 - f;
-      ui::drawUiText(cr, prevLang, ap.colors.colOnLayer1,
+      ui::drawUiText(p, prevLang, ap.colors.colOnLayer1,
                      Rect{textR.x, textR.y - 10.0 * f, textR.w, textR.h},
                      oldOpts);
     }
@@ -67,10 +64,10 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
     lopts.weight = 500;
     lopts.alpha = (f < 0.999 && !prevLang.empty()) ? f : 1.0;
     double dy = (f < 0.999 && !prevLang.empty()) ? (10.0 * (1.0 - f)) : 0.0;
-    ui::drawUiText(cr, lang, ap.colors.colOnLayer1,
+    ui::drawUiText(p, lang, ap.colors.colOnLayer1,
                    Rect{textR.x, textR.y + dy, textR.w, textR.h}, lopts);
-    cairo_restore(cr);
-    ui::drawSymbol(cr, "expand_more", 18.0, ap.colors.colSubtext,
+    p.restore();
+    ui::drawSymbol(p, "expand_more", 18.0, ap.colors.colSubtext,
                    r.x + r.w - 16.0, r.y + r.h * 0.5, 0.0);
     pushHit(vs, kind, r, -1, "", aid);
     return r;
@@ -85,8 +82,8 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
   curY += 40.0;
 
   Rect outCard{ix, curY, iw, halfH};
-  lui::drawRoundedRect(cr, outCard.x, outCard.y, outCard.w, outCard.h,
-                       ap.rounding.normal, ap.colors.colLayer2);
+  p.fillRoundedRect(outCard, ltk::CornerRadii(ap.rounding.normal),
+                    ap.colors.colLayer2);
   bool hasOut = !trimCopy(tr.translatedText()).empty();
   ui::UiTextOptions oopts;
   oopts.family = ap.fontFamily.main;
@@ -94,7 +91,7 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
   oopts.weight = 450;
   oopts.wrap = true;
   oopts.maxLines = 40;
-  ui::drawUiText(cr, hasOut ? tr.translatedText() : "Translation goes here...",
+  ui::drawUiText(p, hasOut ? tr.translatedText() : "Translation goes here...",
                  hasOut ? ap.colors.colOnLayer1 : ap.colors.colSubtext,
                  Rect{outCard.x + 15.0, outCard.y + 15.0, outCard.w - 30.0,
                       outCard.h - 62.0},
@@ -116,14 +113,14 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
                  Color::mix(ap.colors.colLayer3Hover, ap.colors.colLayer3,
                             vs.hoverAnims.hover(searchAid)),
                  vs.hoverAnims.press(searchAid));
-  ui::drawRoundedRectCorners(cr, copyR.x, copyR.y, 34.0, 34.0, 17.0, 6.0, 6.0,
+  ui::drawRoundedRectCorners(p, copyR.x, copyR.y, 34.0, 34.0, 17.0, 6.0, 6.0,
                              17.0, copyCol);
-  ui::drawRoundedRectCorners(cr, searchR.x, searchR.y, 34.0, 34.0, 6.0, 17.0,
+  ui::drawRoundedRectCorners(p, searchR.x, searchR.y, 34.0, 34.0, 6.0, 17.0,
                              17.0, 6.0, searchCol);
   Color actFg = hasOut ? ap.colors.colOnLayer1 : ap.colors.colSubtext;
-  ui::drawSymbol(cr, "content_copy", 18.0, actFg, copyR.x + 17.0,
+  ui::drawSymbol(p, "content_copy", 18.0, actFg, copyR.x + 17.0,
                  copyR.y + 17.0, 0.0);
-  ui::drawSymbol(cr, "travel_explore", 18.0, actFg, searchR.x + 17.0,
+  ui::drawSymbol(p, "travel_explore", 18.0, actFg, searchR.x + 17.0,
                  searchR.y + 17.0, 0.0);
   pushHit(vs, SlHitKind::TransCopy, copyR, -1, "", copyAid);
   pushHit(vs, SlHitKind::TransSearch, searchR, -1, "", searchAid);
@@ -135,10 +132,10 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
   curY += 40.0;
 
   Rect inCard{ix, curY, iw, std::max(150.0, area.y + area.h - pad - curY)};
-  lui::drawRoundedRect(cr, inCard.x, inCard.y, inCard.w, inCard.h,
-                       ap.rounding.normal, ap.colors.colLayer2);
+  p.fillRoundedRect(inCard, ltk::CornerRadii(ap.rounding.normal),
+                    ap.colors.colLayer2);
   std::string inTxt = vs.transInput.text();
-  ui::drawUiText(cr, inTxt.empty() ? "Enter text to translate..." : inTxt,
+  ui::drawUiText(p, inTxt.empty() ? "Enter text to translate..." : inTxt,
                  inTxt.empty() ? ap.colors.colSubtext : ap.colors.colOnLayer1,
                  Rect{inCard.x + 15.0, inCard.y + 15.0, inCard.w - 30.0,
                       inCard.h - 62.0},
@@ -149,7 +146,7 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
   ui::UiTextOptions cntOpts;
   cntOpts.family = ap.fontFamily.main;
   cntOpts.sizePx = ap.fontSize.smaller;
-  ui::drawUiText(cr, std::to_string(inTxt.size()) + " characters",
+  ui::drawUiText(p, std::to_string(inTxt.size()) + " characters",
                  ap.colors.colOnLayer1,
                  Rect{inCard.x + 18.0, iActY, 160.0, 34.0}, cntOpts);
 
@@ -167,13 +164,13 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
                  Color::mix(ap.colors.colLayer3Hover, ap.colors.colLayer3,
                             vs.hoverAnims.hover(clrAid)),
                  vs.hoverAnims.press(clrAid));
-  ui::drawRoundedRectCorners(cr, pasteR.x, pasteR.y, 34.0, 34.0, 17.0, 6.0, 6.0,
+  ui::drawRoundedRectCorners(p, pasteR.x, pasteR.y, 34.0, 34.0, 17.0, 6.0, 6.0,
                              17.0, pasteCol);
-  ui::drawRoundedRectCorners(cr, clrR.x, clrR.y, 34.0, 34.0, 6.0, 17.0, 17.0,
+  ui::drawRoundedRectCorners(p, clrR.x, clrR.y, 34.0, 34.0, 6.0, 17.0, 17.0,
                              6.0, clrCol);
-  ui::drawSymbol(cr, "content_paste", 18.0, ap.colors.colOnLayer1,
+  ui::drawSymbol(p, "content_paste", 18.0, ap.colors.colOnLayer1,
                  pasteR.x + 17.0, pasteR.y + 17.0, 0.0);
-  ui::drawSymbol(cr, "close", 18.0,
+  ui::drawSymbol(p, "close", 18.0,
                  inTxt.empty() ? ap.colors.colSubtext : ap.colors.colOnLayer1,
                  clrR.x + 17.0, clrR.y + 17.0, 0.0);
   pushHit(vs, SlHitKind::TransPaste, pasteR, -1, "", pasteAid);
@@ -186,8 +183,8 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
   double df = std::clamp(dfRaw, 0.0, 1.0);
   double dfSpatial = std::clamp(dfRaw, 0.0, 1.06);
   if (df > 0.01) {
-    lui::drawRoundedRect(cr, area.x, area.y, area.w, area.h, ap.rounding.normal,
-                         ap.colors.colScrim.withAlpha(ap.colors.colScrim.a * df));
+    p.fillRoundedRect(area, ltk::CornerRadii(ap.rounding.normal),
+                      ap.colors.colScrim.withAlpha(ap.colors.colScrim.a * df));
     if (vs.showLangDialog)
       pushHit(vs, SlHitKind::LangDialogScrim, area);
     double dw = area.w - 40.0;
@@ -196,20 +193,20 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
     double dcx = dlg.x + dlg.w * 0.5;
     double dcy = dlg.y + dlg.h * 0.5;
     double scale = 0.94 + 0.06 * dfSpatial;
-    cairo_save(cr);
-    cairo_translate(cr, dcx, dcy);
-    cairo_scale(cr, scale, scale);
-    cairo_translate(cr, -dcx, -dcy);
+    p.save();
+    p.translate(dcx, dcy);
+    p.scale(scale, scale);
+    p.translate(-dcx, -dcy);
     if (df < 0.999)
-      cairo_push_group(cr);
+      p.beginLayer();
 
-    lui::drawRoundedRect(cr, dlg.x, dlg.y, dlg.w, dlg.h, ap.rounding.large,
-                         ap.m3.m3surfaceContainerHigh);
+    p.fillRoundedRect(dlg, ltk::CornerRadii(ap.rounding.large),
+                      ap.m3.m3surfaceContainerHigh);
     ui::UiTextOptions hOpts;
     hOpts.family = ap.fontFamily.title;
     hOpts.sizePx = ap.fontSize.larger;
     hOpts.weight = 500;
-    ui::drawUiText(cr, "Select Language", ap.m3.m3onSurface,
+    ui::drawUiText(p, "Select Language", ap.m3.m3onSurface,
                    Rect{dlg.x + 18.0, dlg.y + 16.0, dlg.w - 36.0, 26.0}, hOpts);
     Rect listR{dlg.x + 10.0, dlg.y + 52.0, dlg.w - 20.0, dlg.h - 108.0};
     vs.langListRect = listR;
@@ -220,9 +217,8 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
     std::string cur =
         vs.langDialogIsTarget ? tr.targetLanguage() : tr.sourceLanguage();
 
-    cairo_save(cr);
-    cairo_rectangle(cr, listR.x, listR.y, listR.w, listR.h);
-    cairo_clip(cr);
+    p.save();
+    p.clipRect(listR);
     double ly = listR.y - vs.langScrollY;
     for (size_t i = 0; i < langs.size(); ++i) {
       Rect lr{listR.x, ly, listR.w, 34.0};
@@ -237,12 +233,12 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
                           : ap.colors.colOnSurface.withAlpha(0.06);
         Color actBg = sel ? ap.colors.colSecondaryContainerActive
                           : ap.colors.colOnSurface.withAlpha(0.12);
-        ui::drawRippleButton(cr, lr, 10.0, baseBg, hovBg, actBg, ihov, iprs);
+        ui::drawRippleButton(p, lr, 10.0, baseBg, hovBg, actBg, ihov, iprs);
         ui::UiTextOptions lopts;
         lopts.family = ap.fontFamily.main;
         lopts.sizePx = ap.fontSize.small;
         lopts.weight = sel ? 600 : 450;
-        ui::drawUiText(cr, langs[i],
+        ui::drawUiText(p, langs[i],
                        sel ? ap.colors.colOnSecondaryContainer
                            : ap.m3.m3onSurface,
                        Rect{lr.x + 14.0, lr.y, lr.w - 28.0, lr.h}, lopts);
@@ -253,11 +249,11 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
       }
       ly += 36.0;
     }
-    cairo_restore(cr);
+    p.restore();
 
     Rect cancelR{dlg.x + dlg.w - 86.0, dlg.y + dlg.h - 46.0, 72.0, 32.0};
     int cancelAid = slAnimId(SlHitKind::LangDialogCancel);
-    ui::drawRippleButton(cr, cancelR, 16.0, Color{0, 0, 0, 0},
+    ui::drawRippleButton(p, cancelR, 16.0, Color{0, 0, 0, 0},
                          ap.colors.colPrimary.withAlpha(0.08),
                          ap.colors.colPrimary.withAlpha(0.16),
                          vs.hoverAnims.hover(cancelAid),
@@ -267,15 +263,13 @@ void drawTranslator(cairo_t *cr, const BarServices &svc, const Rect &area,
     bOpts.sizePx = ap.fontSize.small;
     bOpts.weight = 500;
     bOpts.align = ui::Align::Center;
-    ui::drawUiText(cr, "Cancel", ap.colors.colPrimary, cancelR, bOpts);
+    ui::drawUiText(p, "Cancel", ap.colors.colPrimary, cancelR, bOpts);
     if (vs.showLangDialog)
       pushHit(vs, SlHitKind::LangDialogCancel, cancelR, -1, "", cancelAid);
 
-    if (df < 0.999) {
-      cairo_pop_group_to_source(cr);
-      cairo_paint_with_alpha(cr, df);
-    }
-    cairo_restore(cr);
+    if (df < 0.999)
+      p.endLayer(df);
+    p.restore();
   }
 }
 
@@ -292,8 +286,8 @@ std::vector<SlTabKind> computeSidebarLeftTabs(const BarConfig &cfg) {
   return tabs;
 }
 
-void renderSidebarLeft(cairo_t *cr, const BarServices &svc, int winW, int winH,
-                       SidebarLeftViewState &vs, uint64_t nowMs) {
+void renderSidebarLeft(ltk::Painter &p, const BarServices &svc, int winW,
+                       int winH, SidebarLeftViewState &vs, uint64_t nowMs) {
   const auto &cfg = svc.cfg.config();
   const auto &ap = svc.cfg.appearance();
   vs.hits.clear();
@@ -308,8 +302,7 @@ void renderSidebarLeft(cairo_t *cr, const BarServices &svc, int winW, int winH,
   Rect card;
   if (vs.detached) {
     card = {0.0, 0.0, static_cast<double>(winW), static_cast<double>(winH)};
-    lui::drawRoundedRect(cr, card.x, card.y, card.w, card.h, 0.0,
-                         ap.colors.colLayer0);
+    p.fillRect(card, ap.colors.colLayer0);
   } else {
     double targetW =
         (vs.cardWidthPx > 100.0) ? vs.cardWidthPx : (vs.extended ? 750.0 : 460.0);
@@ -319,10 +312,10 @@ void renderSidebarLeft(cairo_t *cr, const BarServices &svc, int winW, int winH,
     card = {kCardInsetEdge + vs.slideOffsetX, kCardInsetEdge,
             std::max(100.0, cardW),
             std::max(200.0, static_cast<double>(winH) - kCardInsetEdge * 2.0)};
-    lui::drawSoftShadow(cr, card.x, card.y, card.w, card.h, 19.0,
-                        ap.colors.colShadow, 10.0, 2.0);
-    lui::drawRoundedRect(cr, card.x, card.y, card.w, card.h, 19.0,
-                         ap.colors.colLayer0, ap.colors.colLayer0Border, 1.0);
+    p.drawShadow(card, ltk::CornerRadii(19.0), ap.colors.colShadow, 10.0, 2.0);
+    p.fillRoundedRect(card, ltk::CornerRadii(19.0), ap.colors.colLayer0);
+    p.strokeRoundedRect(card, ltk::CornerRadii(19.0), ap.colors.colLayer0Border,
+                        1.0);
   }
   vs.cardRect = card;
   pushHit(vs, SlHitKind::Card, card);
@@ -351,7 +344,7 @@ void renderSidebarLeft(cairo_t *cr, const BarServices &svc, int winW, int winH,
       std::string lbl = (t == SlTabKind::Intelligence) ? "Intelligence"
                         : (t == SlTabKind::Translator) ? "Translator"
                                                        : "Anime";
-      double tw = ui::measureUiText(cr, lbl, ap.fontFamily.main,
+      double tw = ui::measureUiText(&p, lbl, ap.fontFamily.main,
                                     ap.fontSize.small, 450)
                       .x +
                   50.0;
@@ -367,8 +360,8 @@ void renderSidebarLeft(cairo_t *cr, const BarServices &svc, int winW, int winH,
     double barW = std::min(totalW, maxInnerW);
     double toolbarW = barW + kToolbarPad * 2.0;
     Rect toolbarR{ix + (iw - toolbarW) * 0.5, iy, toolbarW, kToolbarH};
-    lui::drawRoundedRect(cr, toolbarR.x, toolbarR.y, toolbarR.w, toolbarR.h,
-                         kToolbarH * 0.5, ap.m3.m3surfaceContainer);
+    p.fillRoundedRect(toolbarR, ltk::CornerRadii(kToolbarH * 0.5),
+                      ap.m3.m3surfaceContainer);
 
     Rect barR{toolbarR.x + kToolbarPad, toolbarR.y + kToolbarPad, barW,
               kTabBarH};
@@ -390,7 +383,7 @@ void renderSidebarLeft(cairo_t *cr, const BarServices &svc, int winW, int winH,
       indX = barR.x + vs.tabIndicatorRelX;
       indW = vs.tabIndicatorW;
     }
-    ui::drawToolbarTabBar(cr, ap, barR, items, rects, indX, indW,
+    ui::drawToolbarTabBar(p, ap, barR, items, rects, indX, indW,
                           vs.activeTabIndex, hovers);
     for (size_t i = 0; i < rects.size(); ++i) {
       int aid = slAnimId(SlHitKind::TopTab, static_cast<int>(i));
@@ -401,15 +394,15 @@ void renderSidebarLeft(cairo_t *cr, const BarServices &svc, int winW, int winH,
 
   // Main content container (colLayer1)
   Rect content{ix, iy, iw, std::max(100.0, card.y + card.h - kSidebarPad - iy)};
-  lui::drawRoundedRect(cr, content.x, content.y, content.w, content.h,
-                       ap.rounding.normal, ap.colors.colLayer1);
+  p.fillRoundedRect(content, ltk::CornerRadii(ap.rounding.normal),
+                    ap.colors.colLayer1);
 
   if (vs.tabs.empty()) {
     ui::UiTextOptions popts;
     popts.family = ap.fontFamily.main;
     popts.sizePx = ap.fontSize.normal;
     popts.align = ui::Align::Center;
-    ui::drawUiText(cr,
+    ui::drawUiText(p,
                    (cfg.policyWeeb == 2) ? "Nothing"
                                          : "Enjoy your empty sidebar...",
                    ap.colors.colSubtext, content, popts);
@@ -419,16 +412,16 @@ void renderSidebarLeft(cairo_t *cr, const BarServices &svc, int winW, int winH,
   SlTabKind cur = vs.tabs[vs.activeTabIndex];
   if (cur == SlTabKind::Intelligence) {
     vs.aiPkgView.render(
-        cr, ap, content,
+        p, ap, content,
         svc.packages.stateFor(vs.aiPkgView.spec().packageName), nowMs);
   } else if (cur == SlTabKind::Translator) {
-    drawTranslator(cr, svc, content, vs);
+    drawTranslator(p, svc, content, vs);
   } else {
     ui::UiTextOptions popts;
     popts.family = ap.fontFamily.main;
     popts.sizePx = ap.fontSize.normal;
     popts.align = ui::Align::Center;
-    ui::drawUiText(cr, "Anime board (optional plugin tab)", ap.colors.colSubtext,
+    ui::drawUiText(p, "Anime board (optional plugin tab)", ap.colors.colSubtext,
                    content, popts);
   }
 }

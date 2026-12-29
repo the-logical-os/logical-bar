@@ -28,15 +28,11 @@ endif()
 
 find_package(PkgConfig REQUIRED)
 find_package(nlohmann_json REQUIRED)
-pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
 pkg_check_modules(LIBSYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
-pkg_check_modules(LIBRSVG REQUIRED IMPORTED_TARGET librsvg-2.0)
-pkg_check_modules(GDK_PIXBUF REQUIRED IMPORTED_TARGET gdk-pixbuf-2.0)
-pkg_check_modules(LIBPNG REQUIRED IMPORTED_TARGET libpng)
 
 option(LOGICAL_USE_INSTALLED_DEPS "Prefer installed logical-* packages over sibling source trees" OFF)
-if(NOT TARGET logical-toolkit::core)
+if(NOT TARGET logical-toolkit::toolkit)
     if(NOT LOGICAL_USE_INSTALLED_DEPS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../logical-toolkit/CMakeLists.txt")
         add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../logical-toolkit"
                          "${CMAKE_CURRENT_BINARY_DIR}/_deps/logical-toolkit"
@@ -46,29 +42,14 @@ if(NOT TARGET logical-toolkit::core)
     endif()
 endif()
 
-set(GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
-file(MAKE_DIRECTORY "${GEN_DIR}")
-
-add_wayland_protocol(xdg-shell)
-add_wayland_protocol(wlr-layer-shell-unstable-v1)
-add_wayland_protocol(hyprland-focus-grab-v1)
-add_wayland_protocol(cursor-shape-v1)
-add_wayland_protocol(tablet-unstable-v2)
-add_wayland_protocol(xdg-output-unstable-v1)
-add_wayland_protocol(viewporter)
-add_wayland_protocol(fractional-scale-v1)
-
 if(LBAR_SANITIZE_FLAGS AND TARGET logical-toolkit-pkg)
     target_compile_options(logical-toolkit-pkg PRIVATE ${LBAR_SANITIZE_FLAGS})
     target_link_options(logical-toolkit-pkg PUBLIC ${LBAR_SANITIZE_FLAGS})
 endif()
 
 add_library(logical_bar_core STATIC
-    ${PROTO_SRCS}
-    ${PROTO_HDRS}
     src/core/Types.cpp
     src/core/ConfigManager.cpp
-    src/wayland/WaylandApp.cpp
     src/ui/BarPrimitives.cpp
     src/ui/PackageManagerView.cpp
     src/services/SystemInfoService.cpp
@@ -112,7 +93,6 @@ add_library(logical_bar_core STATIC
 target_include_directories(logical_bar_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party"
-    "${GEN_DIR}"
 )
 
 target_compile_definitions(logical_bar_core PUBLIC
@@ -123,22 +103,18 @@ target_compile_definitions(logical_bar_core PUBLIC
 )
 
 target_compile_options(logical_bar_core PRIVATE
-    $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wno-unused-parameter -O2 ${LBAR_SANITIZE_FLAGS}>
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -O2 ${LBAR_SANITIZE_FLAGS}>
 )
 if(LBAR_SANITIZE_FLAGS)
     target_link_options(logical_bar_core PUBLIC ${LBAR_SANITIZE_FLAGS})
 endif()
 
 target_link_libraries(logical_bar_core PUBLIC
-    logical-toolkit::core
-    logical-toolkit::ui
+    logical-toolkit::toolkit
     logical-toolkit::pkg
-    PkgConfig::WAYLAND_CLIENT
+    nlohmann_json::nlohmann_json
     PkgConfig::XKBCOMMON
     PkgConfig::LIBSYSTEMD
-    PkgConfig::LIBRSVG
-    PkgConfig::GDK_PIXBUF
-    PkgConfig::LIBPNG
     ${CMAKE_DL_LIBS}
     pthread
 )
@@ -148,7 +124,7 @@ add_executable(logical-bar
 )
 
 target_compile_options(logical-bar PRIVATE
-    -Wall -Wextra -Wno-unused-parameter -O2 ${LBAR_SANITIZE_FLAGS}
+    -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -O2 ${LBAR_SANITIZE_FLAGS}
 )
 
 target_link_libraries(logical-bar PRIVATE
@@ -163,7 +139,7 @@ if(BUILD_TESTING)
         LOGICAL_BAR_SNAPSHOT_DIR="${CMAKE_CURRENT_BINARY_DIR}/snapshots"
     )
     target_compile_options(logical-bar-tests PRIVATE
-        -Wall -Wextra -Wno-unused-parameter -O2 ${LBAR_SANITIZE_FLAGS}
+        -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -O2 ${LBAR_SANITIZE_FLAGS}
     )
     target_link_libraries(logical-bar-tests PRIVATE
         logical_bar_core

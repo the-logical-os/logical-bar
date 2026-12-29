@@ -2,9 +2,9 @@
 
 #include "bar/BarState.hpp"
 #include "ui/BarPrimitives.hpp"
-#include "wayland/WaylandApp.hpp"
 
-#include <cairo/cairo.h>
+#include <logical-toolkit/SurfaceHost.hpp>
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -38,7 +38,7 @@ struct BarPopupAnchor {
 
 class BarPopups {
 public:
-  BarPopups(WaylandApp &wl, BarServices &svc);
+  BarPopups(ltk::wayland::AppLoop &wl, BarServices &svc);
   ~BarPopups();
 
   void showHoverPopup(PopupKind kind, const BarPopupAnchor &anchor,
@@ -50,28 +50,31 @@ public:
   void hideAll() { hide(PopupKind::None); }
   void hideImmediate();
   void hideImmediateForParent(zwlr_layer_surface_v1 *parent);
+  void setTheme(const ltk::Theme &theme) { host_.setTheme(theme); }
 
-  bool isOpen() const { return !closing_ && kind_ != PopupKind::None; }
+  bool isOpen() const {
+    return !host_.isPopupClosing() && kind_ != PopupKind::None;
+  }
   bool isInteractiveMenuOpen() const {
-    return !closing_ &&
+    return !host_.isPopupClosing() &&
            (kind_ == PopupKind::Recording || kind_ == PopupKind::TrayOverflow ||
             kind_ == PopupKind::TrayMenu);
   }
   PopupKind kind() const { return kind_; }
-  wl_surface *wlSurface() const { return surface_.surface(); }
+  wl_surface *wlSurface() const { return surface_.wlSurface(); }
 
   void tick(uint64_t nowMs);
   uint64_t nextWakeupMs(uint64_t nowMs) const;
 
   // Headless snapshot rendering helpers for screenshot tests
   static Vec2
-  measurePopupSnapshot(cairo_t *cr, BarServices &svc, PopupKind kind,
+  measurePopupSnapshot(const ltk::Painter *p, BarServices &svc, PopupKind kind,
                        const std::string &tooltipText = "",
                        const TrayItemInfo *trayItem = nullptr,
                        const std::vector<TrayMenuEntry> *menu = nullptr,
                        bool showPinBanner = false);
   static void
-  renderPopupSnapshot(cairo_t *cr, BarServices &svc, PopupKind kind,
+  renderPopupSnapshot(ltk::Painter &p, BarServices &svc, PopupKind kind,
                       const Rect &cardRect,
                       const std::string &tooltipText = "",
                       const TrayItemInfo *trayItem = nullptr,
@@ -87,7 +90,7 @@ public:
   std::function<void()> onTrayChanged;
 
 private:
-  void render(cairo_t *cr, int w, int h);
+  void render(ltk::Painter &p, int w, int h);
   void handleMotion(double x, double y);
   void handleButton(uint32_t button, bool pressed, double x, double y);
   void handleLeave();
@@ -98,16 +101,18 @@ private:
   void cancelOverflowDrag();
   void openMenuEntry(const TrayMenuEntry &entry);
 
-  WaylandApp &wl_;
+  ltk::wayland::AppLoop &wl_;
   BarServices &svc_;
-  PopupSurface surface_;
+  ltk::wayland::PopupSurface surface_;
+  ltk::SurfaceHost host_;
+  ltk::wayland::CursorKind desiredCursor_ = ltk::wayland::CursorKind::Default;
+  bool pointerInside_ = false;
   std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 
   PopupKind kind_ = PopupKind::None;
   PopupKind prevKind_ = PopupKind::None;
   BarPopupAnchor anchor_{};
   bool dismissable_ = false;
-  bool closing_ = false;
   std::string tooltipText_;
 
   TrayItemInfo activeTrayItem_{};
@@ -129,12 +134,9 @@ private:
 
   std::vector<Rect> hitRects_;
   int hoveredIdx_ = -1;
-  SpringValue openSpatial_{1.0};
-  SpringValue openAlpha_{1.0};
   Rect recPauseRect_{};
   Rect recStopRect_{};
   Rect cardRect_{};
-  bool dirty_ = false;
 };
 
 } // namespace lbar::bar

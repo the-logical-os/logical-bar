@@ -1,7 +1,5 @@
 #include "sidebar_right/SidebarRight.hpp"
 
-#include "wayland/WlrLayerShellProtocol.hpp"
-
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
@@ -131,25 +129,57 @@ bool sendHyprDispatch(const std::string &sockPath, const std::string &cmd) {
 }
 } // namespace
 
-SidebarRight::SidebarRight(WaylandApp &wl, BarServices &svc)
-    : wl_(wl), svc_(svc), surface_(wl) {
-  surface_.onRender = [this](cairo_t *cr, int w, int h) { render(cr, w, h); };
+SidebarRight::SidebarRight(ltk::wayland::AppLoop &wl, BarServices &svc)
+    : wl_(wl), svc_(svc), surface_(wl), host_(wl, surface_, svc.cfg.theme()) {
+  host_.setBuild([this](ltk::UiContext &ui) {
+    ui.canvas(
+        ltk::SizeSpec::Fill(), ltk::SizeSpec::Fill(),
+        [this](ltk::Painter &p, ltk::Rect r) {
+          render(p, static_cast<int>(std::round(r.w)),
+                 static_cast<int>(std::round(r.h)));
+        },
+        "sidebar_right_canvas");
+  });
+  auto hostPaint = surface_.onPaint;
+  surface_.onPaint = [this, hostPaint = std::move(hostPaint)](
+                         const ltk::wayland::PixelBufferView &buf) {
+    if (hostPaint)
+      hostPaint(buf);
+    if (pointerInside_)
+      wl_.setCursor(desiredCursor_);
+  };
   surface_.onConfigured = [this](int, int) {
     if (open_) {
-      wl_.addDismissableSurface(surface_.surface(), [this]() { close(); });
+      wl_.addDismissableSurface(surface_.wlSurface(), [this]() { close(); });
     }
-    surface_.requestFrame();
+    host_.requestRedraw();
   };
-  surface_.onPointerMotion = [this](double x, double y) { handleMotion(x, y); };
-  surface_.onPointerLeave = [this]() { handleLeave(); };
-  surface_.onPointerButton = [this](uint32_t btn, bool pressed, double x,
-                                    double y, uint32_t) {
-    handleButton(btn, pressed, x, y);
+  surface_.onPointerEnter = [this](double x, double y) {
+    pointerInside_ = true;
+    handleMotion(x, y);
   };
-  surface_.onPointerAxis = [this](double dx, double dy) { handleAxis(dx, dy); };
-  surface_.onKey = [this](uint32_t sym, uint32_t mods,
-                          const std::string &utf8) {
-    handleKey(sym, mods, utf8);
+  host_.onBeforePointerMotion = [this](double x, double y) {
+    pointerInside_ = true;
+    handleMotion(x, y);
+    return true;
+  };
+  host_.onBeforePointerLeave = [this]() { handleLeave(); };
+  host_.onBeforePointerButton =
+      [this](const ltk::wayland::PointerButtonEvent &ev) {
+        handleButton(ev.button, ev.pressed, ev.x, ev.y);
+        return true;
+      };
+  host_.onBeforePointerScroll =
+      [this](const ltk::wayland::PointerScrollEvent &ev) {
+        double dy = (std::abs(ev.dy) > 1e-4) ? ev.dy : (ev.discreteY * 15.0);
+        handleAxis(ev.dx, dy);
+        return true;
+      };
+  host_.onBeforeKey = [this](const ltk::wayland::KeyEvent &ev) {
+    if (!ev.pressed)
+      return true;
+    handleKey(ev.keysym, ev.mods, ev.utf8);
+    return true;
   };
   svc_.quickToggles.onRequestCloseSidebar = [this]() { close(); };
 }
@@ -159,8 +189,8 @@ SidebarRight::~SidebarRight() {
   // object.
   svc_.quickToggles.onRequestCloseSidebar = nullptr;
   vs_.releaseRenderCaches();
-  if (surface_.surface())
-    wl_.removeDismissableSurface(surface_.surface());
+  if (surface_.wlSurface())
+    wl_.removeDismissableSurface(surface_.wlSurface());
   surface_.destroy();
 }
 
@@ -208,13 +238,19 @@ void SidebarRight::open() {
                                           kCardInsetEdge);
   int32_t top = cfg.bottom ? 0 : m;
   int32_t bottom = cfg.bottom ? m : 0;
-  uint32_t anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
-                    ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
-                    ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
-  surface_.create(output_->output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, anchor,
-                  kSidebarWidth, 0, "quickshell:sidebarRight",
-                  ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND, -1,
-                  top, 0, bottom, 0);
+  ltk::wayland::LayerSurfaceConfig lcfg;
+  lcfg.output = output_->output;
+  lcfg.layer = ltk::wayland::Layer::Overlay;
+  lcfg.anchor = ltk::wayland::Anchor::Top | ltk::wayland::Anchor::Right |
+                ltk::wayland::Anchor::Bottom;
+  lcfg.width = kSidebarWidth;
+  lcfg.height = 0;
+  lcfg.ns = "quickshell:sidebarRight";
+  lcfg.keyboard = ltk::wayland::KeyboardInteractivity::OnDemand;
+  lcfg.exclusiveZone = -1;
+  lcfg.marginTop = top;
+  lcfg.marginBottom = bottom;
+  surface_.create(lcfg);
   requestRedraw();
   if (onStateChanged)
     onStateChanged();
@@ -231,7 +267,7 @@ void SidebarRight::applyConfig() {
   int32_t bottom = cfg.bottom ? m : 0;
   surface_.setExclusiveZone(-1);
   surface_.setMargins(top, 0, bottom, 0);
-  surface_.commitState();
+  surface_.commit();
   requestRedraw();
 }
 
@@ -239,6 +275,9 @@ void SidebarRight::close() {
   if (!open_)
     return;
   open_ = false;
+  pointerInside_ = false;
+  desiredCursor_ = ltk::wayland::CursorKind::Default;
+  wl_.setCursor(desiredCursor_);
   svc_.state.sidebarRightOpen = false;
   closeDialog();
   vs_.bottomExpanded = false;
@@ -255,8 +294,8 @@ void SidebarRight::close() {
   todoModalAnim_.animateTo(0.0, motion::spatialDefault(), now);
   dialogAnim_.animateTo(0.0, motion::spatialDefault(), now);
   vs_.releaseRenderCaches();
-  if (surface_.surface())
-    wl_.removeDismissableSurface(surface_.surface());
+  if (surface_.wlSurface())
+    wl_.removeDismissableSurface(surface_.wlSurface());
   // Destroy immediately so Hyprland plays native slide right exit animation
   surface_.destroy();
   if (nightLightSavePending_) {
@@ -798,7 +837,9 @@ uint64_t SidebarRight::nextWakeupMs(uint64_t nowMs) const {
        (svc_.network.state().wifiScanning ||
         !svc_.network.state().connectingSsid.empty()));
   if (anim || dlgIndeterminate)
-    return surface_.isFramePending() ? 50 : 0;
+    return (surface_.isFramePending() || !surface_.isConfigured())
+               ? std::numeric_limits<uint64_t>::max()
+               : 0;
   uint64_t nextCopy = std::numeric_limits<uint64_t>::max();
   if (nightLightSavePending_) {
     uint64_t at = static_cast<uint64_t>(std::max(0.0, nightLightSaveAtMs_));
@@ -816,10 +857,10 @@ uint64_t SidebarRight::nextWakeupMs(uint64_t nowMs) const {
 
 void SidebarRight::requestRedraw() {
   if (surface_.isCreated())
-    surface_.requestFrame();
+    host_.requestRedraw();
 }
 
-void SidebarRight::render(cairo_t *cr, int w, int h) {
+void SidebarRight::render(ltk::Painter &p, int w, int h) {
   uint64_t ts = (lastTickMs_ > 0.0) ? static_cast<uint64_t>(lastTickMs_)
                                     : steadyNowMs();
   vs_.dialogAnimRunning = dialogAnim_.running();
@@ -830,7 +871,7 @@ void SidebarRight::render(cairo_t *cr, int w, int h) {
   bool logFrame =
       kProfileDialog && (dialogAnim_.running() || dlgLogFramesLeft_ > 0);
   double t0 = logFrame ? steadyNowMsF() : 0.0;
-  renderSidebarRight(cr, svc_, w, h, vs_, ts);
+  renderSidebarRight(p, svc_, w, h, vs_, ts, surface_.scaleFactor());
   if (logFrame) {
     double t1 = steadyNowMsF();
     double dt = (dlgLastFrameMs_ > 0.0) ? (t0 - dlgLastFrameMs_) : 0.0;
@@ -1083,7 +1124,8 @@ void SidebarRight::cancelEditDrag() {
   vs_.editDragOverUnused = false;
   vs_.editDragInsertIdx = -1;
   vs_.editPreviewToggles.clear();
-  wl_.setCursor(CursorKind::Default);
+  desiredCursor_ = ltk::wayland::CursorKind::Default;
+  wl_.setCursor(desiredCursor_);
 }
 
 void SidebarRight::toggleNotifGroup(const std::string &appName) {
@@ -1261,13 +1303,15 @@ void SidebarRight::handleMotion(double x, double y) {
       }
       vs_.editDragGrabX = editDragStartX_ - editDragHit_.rect.x;
       vs_.editDragGrabY = editDragStartY_ - editDragHit_.rect.y;
-      wl_.setCursor(CursorKind::Grabbing);
+      desiredCursor_ = ltk::wayland::CursorKind::Grabbing;
+      wl_.setCursor(desiredCursor_);
       updateEditDragPreview(x, y);
       return;
     }
   }
   if (vs_.editDragging) {
-    wl_.setCursor(CursorKind::Grabbing);
+    desiredCursor_ = ltk::wayland::CursorKind::Grabbing;
+    wl_.setCursor(desiredCursor_);
     updateEditDragPreview(x, y);
     return;
   }
@@ -1292,12 +1336,16 @@ void SidebarRight::handleMotion(double x, double y) {
                     hit.kind != SrHitKind::DialogScrim);
   if (hit.kind == SrHitKind::TodoModalInput ||
       hit.kind == SrHitKind::DialogWifiPassInput)
-    wl_.setCursor(CursorKind::IBeam);
+    desiredCursor_ = ltk::wayland::CursorKind::Text;
   else
-    wl_.setCursor(clickable ? CursorKind::Pointer : CursorKind::Default);
+    desiredCursor_ = clickable ? ltk::wayland::CursorKind::Pointer
+                               : ltk::wayland::CursorKind::Default;
+  wl_.setCursor(desiredCursor_);
 }
 
 void SidebarRight::handleLeave() {
+  pointerInside_ = false;
+  desiredCursor_ = ltk::wayland::CursorKind::Default;
   double now = steadyNowMsF();
   vs_.hoverAnims.onPointerLeave(now);
   requestRedraw();
@@ -1499,7 +1547,7 @@ void SidebarRight::handleButton(uint32_t btn, bool pressed, double x,
     break;
   case SrHitKind::NotifCopy:
     if (isLeft) {
-      WaylandApp::setClipboardText(hit.strData);
+      ltk::wayland::AppLoop::setClipboardText(hit.strData);
       vs_.notifCopiedUntilMs[hit.index] = now + 1500;
       requestRedraw();
     }
@@ -1951,7 +1999,7 @@ void SidebarRight::handleKey(uint32_t keysym, uint32_t mods,
     return;
   }
 
-  if ((mods & kModCtrl) &&
+  if ((mods & ltk::wayland::kModCtrl) &&
       (keysym == XKB_KEY_Page_Down || keysym == XKB_KEY_Page_Up)) {
     int delta = (keysym == XKB_KEY_Page_Down) ? 1 : -1;
     switchBottomTab(vs_.bottomTab + delta);

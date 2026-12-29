@@ -1,6 +1,5 @@
 #include "bar/BarWindow.hpp"
 #include <logical-core/ProcessRunner.hpp>
-#include "wayland/WlrLayerShellProtocol.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -26,26 +25,54 @@ int64_t currentClockBucket(bool secondPrecision, bool useFixedTime) {
 }
 } // namespace
 
-BarWindow::BarWindow(WaylandApp &wl, BarServices &svc, BarPopups &popups,
-                     OutputInfo *output)
+BarWindow::BarWindow(ltk::wayland::AppLoop &wl, BarServices &svc,
+                     BarPopups &popups, ltk::wayland::OutputInfo *output)
     : wl_(wl), svc_(svc), popups_(popups), output_(output),
-      outputName_(output ? output->name : ""), surface_(wl) {
-  surface_.onRender = [this](cairo_t *cr, int w, int h) { render(cr, w, h); };
+      outputName_(output ? output->name : ""), surface_(wl),
+      host_(wl, surface_, svc.cfg.theme()) {
+  host_.setBuild([this](ltk::UiContext &ui) {
+    ui.canvas(
+        ltk::SizeSpec::Fill(), ltk::SizeSpec::Fill(),
+        [this](ltk::Painter &p, ltk::Rect r) {
+          render(p, static_cast<int>(std::round(r.w)),
+                 static_cast<int>(std::round(r.h)));
+        },
+        "bar_canvas");
+  });
+  auto hostPaint = surface_.onPaint;
+  surface_.onPaint = [this, hostPaint = std::move(hostPaint)](
+                         const ltk::wayland::PixelBufferView &buf) {
+    if (hostPaint)
+      hostPaint(buf);
+    if (hovered_)
+      wl_.setCursor(desiredCursor_);
+  };
   surface_.onConfigured = [this](int, int) {
     updateInputMask();
-    wl_.addPersistentSurface(surface_.surface());
+    wl_.addPersistentSurface(surface_.wlSurface());
+    host_.requestRedraw();
   };
   surface_.onPointerEnter = [this](double x, double y) {
     hovered_ = true;
     handleMotion(x, y);
   };
-  surface_.onPointerMotion = [this](double x, double y) { handleMotion(x, y); };
-  surface_.onPointerLeave = [this]() { handleLeave(); };
-  surface_.onPointerButton = [this](uint32_t btn, bool pressed, double x,
-                                    double y, uint32_t) {
-    handleButton(btn, pressed, x, y);
+  host_.onBeforePointerMotion = [this](double x, double y) {
+    hovered_ = true;
+    handleMotion(x, y);
+    return true;
   };
-  surface_.onPointerAxis = [this](double dx, double dy) { handleAxis(dx, dy); };
+  host_.onBeforePointerLeave = [this]() { handleLeave(); };
+  host_.onBeforePointerButton =
+      [this](const ltk::wayland::PointerButtonEvent &ev) {
+        handleButton(ev.button, ev.pressed, ev.x, ev.y);
+        return true;
+      };
+  host_.onBeforePointerScroll =
+      [this](const ltk::wayland::PointerScrollEvent &ev) {
+        double dy = (std::abs(ev.dy) > 1e-4) ? ev.dy : (ev.discreteY * 15.0);
+        handleAxis(ev.dx, dy);
+        return true;
+      };
 }
 
 BarWindow::~BarWindow() { destroy(); }
@@ -56,24 +83,28 @@ void BarWindow::create() {
   const auto &cfg = svc_.cfg.config();
   const auto &ap = svc_.cfg.appearance();
   int winH = static_cast<int>(ap.sizes.barHeight + ap.rounding.screenRounding);
-  uint32_t anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
-                    ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
-                    (cfg.bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
-                                : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
-  surface_.create(output_->output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, anchor, 0,
-                  winH, "quickshell:bar",
-                  ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
-  updateExclusiveZone();
+  ltk::wayland::LayerSurfaceConfig lcfg;
+  lcfg.output = output_->output;
+  lcfg.layer = ltk::wayland::Layer::Overlay;
+  lcfg.anchor = ltk::wayland::Anchor::Left | ltk::wayland::Anchor::Right |
+                (cfg.bottom ? ltk::wayland::Anchor::Bottom
+                            : ltk::wayland::Anchor::Top);
+  lcfg.width = 0;
+  lcfg.height = winH;
+  lcfg.ns = "quickshell:bar";
+  lcfg.keyboard = ltk::wayland::KeyboardInteractivity::None;
+  lcfg.exclusiveZone = ap.sizes.barActiveExclusiveZone(
+      svc_.state.barOpen, cfg.cornerStyle, cfg.autoHideEnable,
+      cfg.autoHidePushWindows, mustShow());
   if (cfg.deadPixelWorkaround) {
-    surface_.setMargins(0, -1, cfg.bottom ? -1 : 0, 0);
-  } else {
-    surface_.setMargins(0, 0, 0, 0);
+    lcfg.marginRight = -1;
+    lcfg.marginBottom = cfg.bottom ? -1 : 0;
   }
-  surface_.commitState();
+  surface_.create(lcfg);
 }
 
 void BarWindow::destroy() {
-  popups_.hideImmediateForParent(surface_.layerSurface());
+  popups_.hideImmediateForParent(surface_.zwlrLayerSurface());
   surface_.destroy();
 }
 
@@ -93,7 +124,8 @@ BarPopupAnchor BarWindow::makePopupAnchor(const Rect &widgetRect) const {
   double y = std::clamp(by, 0.0, static_cast<double>(std::max(0, sh - 1)));
   double h =
       std::clamp(bh, 1.0, std::max(1.0, static_cast<double>(sh) - y));
-  return BarPopupAnchor{surface_.layerSurface(), Rect{x, y, w, h}, cfg.bottom};
+  return BarPopupAnchor{surface_.zwlrLayerSurface(), Rect{x, y, w, h},
+                        cfg.bottom};
 }
 
 void BarWindow::applyConfig() {
@@ -108,16 +140,15 @@ void BarWindow::applyConfig() {
   const auto &cfg = svc_.cfg.config();
   const auto &ap = svc_.cfg.appearance();
   int winH = static_cast<int>(ap.sizes.barHeight + ap.rounding.screenRounding);
-  uint32_t anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
-                    ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT |
-                    (cfg.bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
-                                : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
+  ltk::wayland::Anchor anchor =
+      ltk::wayland::Anchor::Left | ltk::wayland::Anchor::Right |
+      (cfg.bottom ? ltk::wayland::Anchor::Bottom : ltk::wayland::Anchor::Top);
   surface_.setAnchor(anchor);
   surface_.setSize(0, winH);
   updateExclusiveZone();
   surface_.setMargins(0, cfg.deadPixelWorkaround ? -1 : 0,
                       (cfg.deadPixelWorkaround && cfg.bottom) ? -1 : 0, 0);
-  surface_.commitState();
+  surface_.commit();
   requestRedraw();
 }
 
@@ -159,13 +190,13 @@ void BarWindow::updateInputMask(bool allowCommit) {
   int iy = cfg.bottom ? (surface_.height() - ih) : 0;
   if (surface_.setInputRect(0, iy, surface_.width(), ih) && allowCommit &&
       !surface_.isDirty()) {
-    surface_.commitState();
+    surface_.commit();
   }
 }
 
 void BarWindow::requestRedraw() {
   if (surface_.isCreated())
-    surface_.requestFrame();
+    host_.requestRedraw();
 }
 
 void BarWindow::cancelTrayDrag() {
@@ -175,7 +206,8 @@ void BarWindow::cancelTrayDrag() {
   trayDragService_.clear();
   trayDragOverOverflow_ = false;
   trayPreviewOrder_.clear();
-  wl_.setCursor(CursorKind::Default);
+  desiredCursor_ = ltk::wayland::CursorKind::Default;
+  wl_.setCursor(desiredCursor_);
 }
 
 void BarWindow::commitTrayOrder() {
@@ -269,7 +301,7 @@ void BarWindow::tick(double nowMs) {
                : 0.0;
     barSlide_.animateTo(target, motion::pixelSmooth(), nowMs);
     updateExclusiveZone();
-    surface_.commitState();
+    surface_.commit();
     dirty = true;
   }
 
@@ -397,7 +429,7 @@ void BarWindow::tick(double nowMs) {
     if (found == trayItemAnims_.end()) {
       TrayItemAnim anim;
       anim.lastSnapshot = *it;
-      anim.lastSnapshot.pixmap = nullptr;
+      anim.lastSnapshot.pixmap = {};
       anim.presence.setImmediate(trayAnimsInit_ ? 0.0 : 1.0);
       anim.presence.animateTo(1.0, presSpec, nowMs);
       if (i < layout_.trayItemRects.size() &&
@@ -412,7 +444,7 @@ void BarWindow::tick(double nowMs) {
         dirty = true;
     } else {
       found->second.lastSnapshot = *it;
-      found->second.lastSnapshot.pixmap = nullptr;
+      found->second.lastSnapshot.pixmap = {};
       dirty |= motion::driveSpring(found->second.presence, 1.0, presSpec, nowMs);
     }
   }
@@ -425,7 +457,7 @@ void BarWindow::tick(double nowMs) {
       if (it->second.xInit && it->second.presence.value() > 0.05) {
         DisappearingTrayItem g;
         g.item = it->second.lastSnapshot;
-        g.item.pixmap = nullptr;
+        g.item.pixmap = {};
         g.x = it->second.x.value();
         g.y = it->second.lastY;
         g.presence.setImmediate(it->second.presence.value());
@@ -602,6 +634,8 @@ void BarWindow::tick(double nowMs) {
 }
 
 uint64_t BarWindow::nextWakeupMs(uint64_t nowMs) const {
+  if (!surface_.isCreated())
+    return std::numeric_limits<uint64_t>::max();
   bool anim = leftAreaHover_.running() || rightAreaHover_.running() ||
               leftBtnHover_.running() || rightBtnHover_.running() ||
               leftBtnToggled_.running() || rightBtnToggled_.running() ||
@@ -634,7 +668,9 @@ uint64_t BarWindow::nextWakeupMs(uint64_t nowMs) const {
     }
   }
   if (anim)
-    return surface_.isFramePending() ? 50 : 0;
+    return (surface_.isFramePending() || !surface_.isConfigured())
+               ? std::numeric_limits<uint64_t>::max()
+               : 0;
   uint64_t next = std::numeric_limits<uint64_t>::max();
   if (hovered_ && !trayDragging_ && hoverKind_ == BarHitKind::TrayItem &&
       !tooltipShownForHover_) {
@@ -666,7 +702,7 @@ uint64_t BarWindow::nextWakeupMs(uint64_t nowMs) const {
   return next;
 }
 
-void BarWindow::render(cairo_t *cr, int w, int h) {
+void BarWindow::render(ltk::Painter &p, int w, int h) {
   const auto &cfg = svc_.cfg.config();
   BarAnimSnapshot anim;
   anim.barSlideOffset = barSlide_.value();
@@ -766,7 +802,7 @@ void BarWindow::render(cairo_t *cr, int w, int h) {
     anim.utilHovers[i] = utilAnims_.hover(100 + static_cast<int>(i));
   }
 
-  renderBar(cr, svc_, outputName_, w, h, anim, &layout_);
+  renderBar(p, svc_, outputName_, w, h, anim, &layout_);
 }
 
 void BarWindow::handleMotion(double x, double y) {
@@ -782,7 +818,8 @@ void BarWindow::handleMotion(double x, double y) {
       tooltipShownForHover_ = true;
       if (!popups_.isInteractiveMenuOpen())
         popups_.hideAll();
-      wl_.setCursor(CursorKind::Grabbing);
+      desiredCursor_ = ltk::wayland::CursorKind::Grabbing;
+      wl_.setCursor(desiredCursor_);
       auto pinned = svc_.tray.pinnedItems(
           cfg.trayPinnedItems, cfg.trayInvertPinnedItems, cfg.trayFilterPassive,
           cfg.trayOrder);
@@ -890,7 +927,9 @@ void BarWindow::handleMotion(double x, double y) {
        hit.kind == BarHitKind::Recording ||
        hit.kind == BarHitKind::TrayOverflow ||
        hit.kind == BarHitKind::TrayItem || utilId != 0);
-  wl_.setCursor(pointerCursor ? CursorKind::Pointer : CursorKind::Default);
+  desiredCursor_ = pointerCursor ? ltk::wayland::CursorKind::Pointer
+                                 : ltk::wayland::CursorKind::Default;
+  wl_.setCursor(desiredCursor_);
 
   if (changed) {
     hoverKind_ = hit.kind;
@@ -925,6 +964,8 @@ void BarWindow::handleLeave() {
   hoverIndex_ = -1;
   wsPressed_ = false;
   tooltipShownForHover_ = false;
+  desiredCursor_ = ltk::wayland::CursorKind::Default;
+  wl_.setCursor(desiredCursor_);
   leftAreaHover_.animateTo(0.0, motion::effectsFast(), now);
   rightAreaHover_.animateTo(0.0, motion::effectsFast(), now);
   leftBtnHover_.animateTo(0.0, motion::effectsFast(), now);

@@ -514,17 +514,7 @@ void ConfigManager::applyConfigJsonFile(const std::string &path) {
 
 void ConfigManager::updateThemeColor(const std::string &k,
                                      const std::string &hex) {
-  Color c = Color::fromHex(hex);
-  if (lui::applyMaterialColor(appearance_.m3, k, c))
-    return;
-  if (k == "surface_dim")
-    appearance_.extra.m3surfaceDim = c;
-  else if (k == "surface_variant")
-    appearance_.extra.m3surfaceVariant = c;
-  else if (k == "scrim")
-    appearance_.extra.m3scrim = c;
-  else if (k == "surface_tint")
-    appearance_.extra.m3surfaceTint = c;
+  appearance_.applyColorToken(k, Color::fromHex(hex));
 }
 
 void ConfigManager::reloadTheme() {

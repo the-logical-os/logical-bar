@@ -5,17 +5,10 @@
 #include "services/QuickToggleService.hpp"
 #include "ui/BarPrimitives.hpp"
 
-#include <logical-ui/LogicalUI.hpp>
-
-#include <cairo/cairo.h>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
-
-namespace lbar::ui {
-using lui::TextFieldController;
-} // namespace lbar::ui
 
 namespace lbar::sr {
 
@@ -112,56 +105,21 @@ struct TileLayoutAnim {
   bool initialized = false;
 };
 
-struct CachedCairoSurface {
-  cairo_surface_t *surface = nullptr;
+struct CachedImage {
+  ltk::Image image;
   int pixW = 0;
   int pixH = 0;
-  double scaleX = 1.0;
-  double scaleY = 1.0;
+  double scale = 1.0;
   double logicalW = 0.0;
   double logicalH = 0.0;
   bool valid = false;
 
-  CachedCairoSurface() = default;
-  ~CachedCairoSurface() { reset(); }
-  CachedCairoSurface(const CachedCairoSurface &) = delete;
-  CachedCairoSurface &operator=(const CachedCairoSurface &) = delete;
-  CachedCairoSurface(CachedCairoSurface &&o) noexcept
-      : surface(o.surface), pixW(o.pixW), pixH(o.pixH), scaleX(o.scaleX),
-        scaleY(o.scaleY), logicalW(o.logicalW), logicalH(o.logicalH),
-        valid(o.valid) {
-    o.surface = nullptr;
-    o.pixW = o.pixH = 0;
-    o.logicalW = o.logicalH = 0.0;
-    o.valid = false;
-  }
-  CachedCairoSurface &operator=(CachedCairoSurface &&o) noexcept {
-    if (this != &o) {
-      reset();
-      surface = o.surface;
-      pixW = o.pixW;
-      pixH = o.pixH;
-      scaleX = o.scaleX;
-      scaleY = o.scaleY;
-      logicalW = o.logicalW;
-      logicalH = o.logicalH;
-      valid = o.valid;
-      o.surface = nullptr;
-      o.pixW = o.pixH = 0;
-      o.logicalW = o.logicalH = 0.0;
-      o.valid = false;
-    }
-    return *this;
-  }
-
   void invalidate() { valid = false; }
   void reset() {
-    if (surface) {
-      cairo_surface_destroy(surface);
-      surface = nullptr;
-    }
+    image = {};
     pixW = 0;
     pixH = 0;
+    scale = 1.0;
     logicalW = 0.0;
     logicalH = 0.0;
     valid = false;
@@ -176,7 +134,7 @@ struct SidebarRightViewState {
   int calendarMonthShift = 0;
   int todoTab = 0; // 0=Unfinished, 1=Done
   bool showTodoAddDialog = false;
-  ui::TextFieldController todoInput;
+  ltk::TextFieldState todoInput;
   int timerTab = 0; // 0=Pomodoro, 1=Stopwatch
   RightDialogKind activeDialog = RightDialogKind::None;
   RightDialogKind renderedDialog = RightDialogKind::None;
@@ -192,7 +150,7 @@ struct SidebarRightViewState {
   double dialogMaxScroll = 0.0;
   std::string dialogExpandedKey;
   std::unordered_map<std::string, SpringValue> dialogRowExpandAnim;
-  ui::TextFieldController wifiPassInput;
+  ltk::TextFieldState wifiPassInput;
   bool wifiPassVisible = false;
   bool wifiPassFocused = false;
   bool wifiForcePasswordEntry = false;
@@ -226,12 +184,12 @@ struct SidebarRightViewState {
   double dlgContentMs = 0.0;
   double dlgPopPaintMs = 0.0;
 
-  // Cached surfaces for smooth dialog open/close animations
+  // Cached images for smooth dialog open/close animations
   bool dialogAnimRunning = false;
-  CachedCairoSurface backdropCache;
+  CachedImage backdropCache;
   uint64_t backdropCacheKey = 0;
   std::vector<SrHitZone> backdropHits;
-  CachedCairoSurface dialogContentCache;
+  CachedImage dialogContentCache;
   uint64_t dialogContentCacheKey = 0;
   std::vector<SrHitZone> dialogContentHits;
   void releaseRenderCaches() {
@@ -302,8 +260,9 @@ struct SidebarRightViewState {
   std::vector<SrHitZone> hits;
 };
 
-void renderSidebarRight(cairo_t *cr, const BarServices &svc, int winW, int winH,
-                        SidebarRightViewState &vs, uint64_t nowMs = 0);
+void renderSidebarRight(ltk::Painter &p, const BarServices &svc, int winW,
+                        int winH, SidebarRightViewState &vs,
+                        uint64_t nowMs = 0, double scale = 1.0);
 
 SrHitZone hitTestSidebarRight(const SidebarRightViewState &vs, double x,
                               double y);

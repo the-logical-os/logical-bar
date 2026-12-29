@@ -2,7 +2,8 @@
 
 #include "bar/BarState.hpp"
 #include "sidebar_left/SidebarLeftRender.hpp"
-#include "wayland/WaylandApp.hpp"
+
+#include <logical-toolkit/SurfaceHost.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -11,15 +12,19 @@ namespace lbar::sl {
 
 class SidebarLeft {
 public:
-  SidebarLeft(WaylandApp &wl, BarServices &svc);
+  SidebarLeft(ltk::wayland::AppLoop &wl, BarServices &svc);
   ~SidebarLeft();
 
-  void setOutput(OutputInfo *out) {
+  void setOutput(ltk::wayland::OutputInfo *out) {
     if (output_ == out)
       return;
     output_ = out;
     if (open_ && !vs_.detached && layerSurface_.isCreated())
       close();
+  }
+  void setTheme(const ltk::Theme &theme) {
+    layerHost_.setTheme(theme);
+    xdgHost_.setTheme(theme);
   }
   void open();
   void close();
@@ -38,7 +43,7 @@ public:
   std::function<void()> onStateChanged;
 
 private:
-  void bindCallbacks(WaylandSurfaceBase &surf);
+  void bindHost(ltk::SurfaceHost &host, ltk::wayland::SurfaceBase &surf);
   void createAttached();
   void createDetached();
   void destroyActiveSurfaces();
@@ -48,18 +53,22 @@ private:
   void updateInputRect(bool allowCommit = true);
   void switchTab(int nextTab);
   void setLangDialogOpen(bool show, bool isTarget = false);
-  void render(cairo_t *cr, int w, int h);
+  void render(ltk::Painter &p, int w, int h);
   void handleMotion(double x, double y);
   void handleLeave();
   void handleButton(uint32_t btn, bool pressed, double x, double y);
   void handleAxis(double dx, double dy);
   void handleKey(uint32_t keysym, uint32_t mods, const std::string &utf8);
 
-  WaylandApp &wl_;
+  ltk::wayland::AppLoop &wl_;
   BarServices &svc_;
-  OutputInfo *output_ = nullptr;
-  LayerSurface layerSurface_;
-  XdgWindow xdgWindow_;
+  ltk::wayland::OutputInfo *output_ = nullptr;
+  ltk::wayland::LayerSurface layerSurface_;
+  ltk::SurfaceHost layerHost_;
+  ltk::wayland::ToplevelSurface xdgWindow_;
+  ltk::SurfaceHost xdgHost_;
+  ltk::wayland::CursorKind desiredCursor_ = ltk::wayland::CursorKind::Default;
+  bool pointerInside_ = false;
   SidebarLeftViewState vs_{};
 
   SpringValue widthAnim_{460.0};

@@ -1,5 +1,4 @@
 #include "bar/BarPopups.hpp"
-#include "wayland/WlrLayerShellProtocol.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,24 +22,24 @@ std::string formatBatTime(double seconds) {
   return std::to_string(m) + "m";
 }
 
-void drawWeatherCard(cairo_t *cr, const AppearancePalette &ap, const Rect &r,
-                     const std::string &symbol, const std::string &title,
-                     const std::string &value) {
-  lui::drawRoundedRect(cr, r.x, r.y, r.w, r.h, ap.rounding.small,
-                       ap.colors.colSurfaceContainerHigh);
+void drawWeatherCard(ltk::Painter &p, const AppearancePalette &ap,
+                     const Rect &r, const std::string &symbol,
+                     const std::string &title, const std::string &value) {
+  p.fillRoundedRect(r, CornerRadii::all(ap.rounding.small),
+                    ap.colors.colSurfaceContainerHigh);
   double cyTop = r.y + 18.0;
-  double tw = ui::measureUiText(cr, title, ap.fontFamily.main,
+  double tw = ui::measureUiText(&p, title, ap.fontFamily.main,
                                 ap.fontSize.smaller, 450)
                   .x;
   double rowW = ap.fontSize.normal + 4.0 + tw;
   double sx = r.x + (r.w - rowW) * 0.5;
-  ui::drawSymbol(cr, symbol, ap.fontSize.normal, ap.colors.colOnSurfaceVariant,
+  ui::drawSymbol(p, symbol, ap.fontSize.normal, ap.colors.colOnSurfaceVariant,
                  sx + ap.fontSize.normal * 0.5, cyTop, 0.0);
   ui::UiTextOptions topts;
   topts.family = ap.fontFamily.main;
   topts.sizePx = ap.fontSize.smaller;
   topts.elideRight = false;
-  ui::drawUiText(cr, title, ap.colors.colOnSurfaceVariant,
+  ui::drawUiText(p, title, ap.colors.colOnSurfaceVariant,
                  Rect{sx + ap.fontSize.normal + 4.0, cyTop - 9.0, tw + 2.0,
                       18.0},
                  topts);
@@ -50,32 +49,54 @@ void drawWeatherCard(cairo_t *cr, const AppearancePalette &ap, const Rect &r,
   vopts.sizePx = ap.fontSize.small;
   vopts.align = ui::Align::Center;
   vopts.elideRight = false;
-  ui::drawUiText(cr, value, ap.colors.colOnSurfaceVariant,
+  ui::drawUiText(p, value, ap.colors.colOnSurfaceVariant,
                  Rect{r.x + 6.0, r.y + r.h - 26.0, r.w - 12.0, 20.0}, vopts);
 }
 
 } // namespace
 
-BarPopups::BarPopups(WaylandApp &wl, BarServices &svc)
-    : wl_(wl), svc_(svc), surface_(wl) {
-  surface_.onRender = [this](cairo_t *cr, int w, int h) { render(cr, w, h); };
+BarPopups::BarPopups(ltk::wayland::AppLoop &wl, BarServices &svc)
+    : wl_(wl), svc_(svc), surface_(wl), host_(wl, surface_, svc.cfg.theme()) {
+  host_.setBuild([this](ltk::UiContext &ui) {
+    ui.canvas(
+        ltk::SizeSpec::Fill(), ltk::SizeSpec::Fill(),
+        [this](ltk::Painter &p, ltk::Rect r) {
+          render(p, static_cast<int>(std::round(r.w)),
+                 static_cast<int>(std::round(r.h)));
+        },
+        "popup_canvas");
+  });
+  auto hostPaint = surface_.onPaint;
+  surface_.onPaint = [this, hostPaint = std::move(hostPaint)](
+                         const ltk::wayland::PixelBufferView &buf) {
+    if (hostPaint)
+      hostPaint(buf);
+    if (pointerInside_)
+      wl_.setCursor(desiredCursor_);
+  };
   surface_.onConfigured = [this](int, int) {
-    if (dismissable_ && !closing_ && kind_ != PopupKind::None) {
-      wl_.addDismissableSurface(surface_.surface(), [this]() { hideAll(); });
+    if (dismissable_ && !host_.isPopupClosing() && kind_ != PopupKind::None) {
+      wl_.addDismissableSurface(surface_.wlSurface(), [this]() { hideAll(); });
     }
-    surface_.requestFrame();
+    host_.requestRedraw();
   };
   surface_.onClosed = [this]() {
-    if (kind_ != PopupKind::None || closing_) {
+    if (kind_ != PopupKind::None || host_.isPopupClosing()) {
+      host_.resetPopupAnimation();
       finishHide(true);
     }
   };
-  surface_.onPointerMotion = [this](double x, double y) { handleMotion(x, y); };
-  surface_.onPointerLeave = [this]() { handleLeave(); };
-  surface_.onPointerButton = [this](uint32_t btn, bool pressed, double x,
-                                    double y, uint32_t) {
-    handleButton(btn, pressed, x, y);
+  host_.onBeforePointerMotion = [this](double x, double y) {
+    pointerInside_ = true;
+    handleMotion(x, y);
+    return true;
   };
+  host_.onBeforePointerLeave = [this]() { handleLeave(); };
+  host_.onBeforePointerButton =
+      [this](const ltk::wayland::PointerButtonEvent &ev) {
+        handleButton(ev.button, ev.pressed, ev.x, ev.y);
+        return true;
+      };
 }
 
 BarPopups::~BarPopups() {
@@ -83,7 +104,7 @@ BarPopups::~BarPopups() {
   hideImmediate();
 }
 
-Vec2 BarPopups::measurePopupSnapshot(cairo_t *cr, BarServices &svc,
+Vec2 BarPopups::measurePopupSnapshot(const ltk::Painter *, BarServices &svc,
                                      PopupKind kind,
                                      const std::string &tooltipText,
                                      const TrayItemInfo *trayItem,
@@ -173,7 +194,7 @@ Vec2 BarPopups::measurePopupSnapshot(cairo_t *cr, BarServices &svc,
 }
 
 void BarPopups::renderPopupSnapshot(
-    cairo_t *cr, BarServices &svc, PopupKind kind, const Rect &r,
+    ltk::Painter &p, BarServices &svc, PopupKind kind, const Rect &r,
     const std::string &tooltipText, const TrayItemInfo *trayItem,
     const std::vector<TrayMenuEntry> *menu, bool isSubMenu, int hoveredIdx,
     bool menuLoading, const std::vector<std::string> *orderOverride,
@@ -181,21 +202,21 @@ void BarPopups::renderPopupSnapshot(
     double dragY, const std::string &dragService) {
   const auto &ap = svc.cfg.appearance();
   if (kind == PopupKind::Tooltip) {
-    lui::drawRoundedRect(cr, r.x, r.y, r.w, r.h, ap.rounding.verysmall,
-                         ap.colors.colTooltip);
+    p.fillRoundedRect(r, CornerRadii::all(ap.rounding.verysmall),
+                      ap.colors.colTooltip);
     ui::UiTextOptions topts;
     topts.family = ap.fontFamily.main;
     topts.sizePx = ap.fontSize.smaller;
     topts.align = ui::Align::Center;
     topts.wrap = true;
     topts.maxLines = 4;
-    ui::drawUiText(cr, tooltipText, ap.colors.colOnTooltip,
+    ui::drawUiText(p, tooltipText, ap.colors.colOnTooltip,
                    Rect{r.x + 10.0, r.y + 5.0, r.w - 20.0, r.h - 10.0}, topts);
     return;
   }
 
   if (kind == PopupKind::TrayMenu) {
-    ui::drawPopupCard(cr, ap, r, ap.rounding.windowRounding, ap.colors.colLayer0);
+    ui::drawPopupCard(p, ap, r, ap.rounding.windowRounding, ap.colors.colLayer0);
     double y = r.y + 4.0;
     double innerX = r.x + 4.0;
     double innerW = r.w - 8.0;
@@ -205,29 +226,29 @@ void BarPopups::renderPopupSnapshot(
                             bool hasSub, bool checked, bool isRadio,
                             bool enabled, bool isSep) {
       if (isSep) {
-        ui::drawDivider(cr, innerX + 6.0, y + 4.0, innerW - 12.0, false,
+        ui::drawDivider(p, innerX + 6.0, y + 4.0, innerW - 12.0, false,
                         ap.m3.m3outlineVariant);
         y += 9.0;
         return;
       }
       Rect row{innerX, y, innerW, 36.0};
       if (idx == hoveredIdx && enabled) {
-        lui::drawRoundedRect(cr, row.x, row.y, row.w, row.h,
-                             ap.rounding.windowRounding - 4.0,
-                             ap.colors.colLayer1Hover);
+        p.fillRoundedRect(row,
+                          CornerRadii::all(ap.rounding.windowRounding - 4.0),
+                          ap.colors.colLayer1Hover);
       }
       double tx = row.x + 12.0;
       double cy = row.y + 18.0;
       double alpha = enabled ? 1.0 : 0.4;
       if (isRadio || checked) {
-        ui::drawSymbol(cr, isRadio ? (checked ? "radio_button_checked"
-                                              : "radio_button_unchecked")
-                                   : "check",
+        ui::drawSymbol(p, isRadio ? (checked ? "radio_button_checked"
+                                             : "radio_button_unchecked")
+                                  : "check",
                        18.0, ap.colors.colOnSurface.withAlpha(alpha), tx + 9.0,
                        cy, 0.0);
         tx += 26.0;
       } else if (!icon.empty()) {
-        ui::drawSymbol(cr, icon, 18.0, ap.colors.colOnSurface.withAlpha(alpha),
+        ui::drawSymbol(p, icon, 18.0, ap.colors.colOnSurface.withAlpha(alpha),
                        tx + 9.0, cy, 0.0);
         tx += 26.0;
       }
@@ -235,12 +256,12 @@ void BarPopups::renderPopupSnapshot(
       topts.family = ap.fontFamily.main;
       topts.sizePx = ap.fontSize.smallie;
       topts.alpha = alpha;
-      ui::drawUiText(cr, label, ap.colors.colOnSurface,
+      ui::drawUiText(p, label, ap.colors.colOnSurface,
                      Rect{tx, row.y, row.x + row.w - tx - (hasSub ? 28.0 : 12.0),
                           row.h},
                      topts);
       if (hasSub) {
-        ui::drawSymbol(cr, "chevron_right", 20.0,
+        ui::drawSymbol(p, "chevron_right", 20.0,
                        ap.colors.colOnSurface.withAlpha(alpha),
                        row.x + row.w - 18.0, cy, 0.0);
       }
@@ -258,7 +279,7 @@ void BarPopups::renderPopupSnapshot(
       drawEntryRow("push_pin", isPinned ? "Hide to overflow" : "Pin to bar",
                    false, false, false, true, false);
       if ((menu && !menu->empty()) || menuLoading) {
-        ui::drawDivider(cr, innerX + 6.0, y + 4.0, innerW - 12.0, false,
+        ui::drawDivider(p, innerX + 6.0, y + 4.0, innerW - 12.0, false,
                         ap.m3.m3outlineVariant);
         y += 9.0;
       }
@@ -277,7 +298,7 @@ void BarPopups::renderPopupSnapshot(
       lopts.family = ap.fontFamily.main;
       lopts.sizePx = ap.fontSize.smaller;
       lopts.align = ui::Align::Center;
-      ui::drawUiText(cr, "Loading…", ap.colors.colSubtext,
+      ui::drawUiText(p, "Loading…", ap.colors.colSubtext,
                      Rect{innerX, y, innerW, 28.0}, lopts);
     }
     return;
@@ -285,7 +306,7 @@ void BarPopups::renderPopupSnapshot(
 
   double rad = (kind == PopupKind::Recording) ? ap.rounding.normal
                                               : ap.rounding.small;
-  ui::drawPopupCard(cr, ap, r, rad, ap.m3.m3surfaceContainer);
+  ui::drawPopupCard(p, ap, r, rad, ap.m3.m3surfaceContainer);
 
   double ix = r.x + kPopupPad;
   double iy = r.y + kPopupPad;
@@ -297,10 +318,10 @@ void BarPopups::renderPopupSnapshot(
     auto drawCol = [&](const char *icon, const char *title,
                        const std::vector<std::tuple<const char *, const char *,
                                                     std::string>> &rows) {
-      ui::drawPopupHeaderRow(cr, ap, ix, iy, 22.0, icon, title);
+      ui::drawPopupHeaderRow(p, ap, ix, iy, 22.0, icon, title);
       double ry = iy + 30.0;
       for (const auto &[ri, rl, rv] : rows) {
-        ui::drawPopupValueRow(cr, ap, ix, ry, colW, 20.0, ri, rl, rv);
+        ui::drawPopupValueRow(p, ap, ix, ry, colW, 20.0, ri, rl, rv);
         ry += 24.0;
       }
       ix += colW + 12.0;
@@ -326,11 +347,11 @@ void BarPopups::renderPopupSnapshot(
     std::tm nowTm = svc.state.currentLocalTime();
     std::string dateHdr =
         formatTimeFromQtPattern(nowTm, "dddd, MMMM dd, yyyy");
-    ui::drawPopupHeaderRow(cr, ap, ix, iy, 22.0, "calendar_month", dateHdr);
-    ui::drawPopupValueRow(cr, ap, ix, iy + 26.0, iw, 20.0, "timelapse",
+    ui::drawPopupHeaderRow(p, ap, ix, iy, 22.0, "calendar_month", dateHdr);
+    ui::drawPopupValueRow(p, ap, ix, iy + 26.0, iw, 20.0, "timelapse",
                           "System uptime:",
                           svc.resources.data().uptimeFormatted);
-    ui::drawPopupValueRow(cr, ap, ix, iy + 50.0, iw, 20.0, "checklist",
+    ui::drawPopupValueRow(p, ap, ix, iy + 50.0, iw, 20.0, "checklist",
                           "To Do:", "");
     double ty = iy + 72.0;
     int shown = 0, totalUnfin = 0;
@@ -344,17 +365,17 @@ void BarPopups::renderPopupSnapshot(
       if (shown < 5) {
         std::string line =
             "  " + std::to_string(totalUnfin) + ". " + it.content;
-        ui::drawUiText(cr, line, ap.colors.colOnSurfaceVariant,
+        ui::drawUiText(p, line, ap.colors.colOnSurfaceVariant,
                        Rect{ix, ty, iw, 20.0}, topts);
         ty += 20.0;
         ++shown;
       }
     }
     if (totalUnfin == 0) {
-      ui::drawUiText(cr, "No pending tasks", ap.colors.colOnSurfaceVariant,
+      ui::drawUiText(p, "No pending tasks", ap.colors.colOnSurfaceVariant,
                      Rect{ix, ty, iw, 20.0}, topts);
     } else if (totalUnfin > 5) {
-      ui::drawUiText(cr,
+      ui::drawUiText(p,
                      "  ... and " + std::to_string(totalUnfin - 5) + " more",
                      ap.colors.colOnSurfaceVariant, Rect{ix, ty, iw, 20.0},
                      topts);
@@ -364,12 +385,12 @@ void BarPopups::renderPopupSnapshot(
 
   if (kind == PopupKind::Battery) {
     const auto &b = svc.battery.state();
-    ui::drawPopupHeaderRow(cr, ap, ix, iy, 22.0, "battery_android_full",
+    ui::drawPopupHeaderRow(p, ap, ix, iy, 22.0, "battery_android_full",
                            "Battery");
     double ry = iy + 28.0;
     double timeVal = b.isCharging ? b.timeToFull : b.timeToEmpty;
     if (!(b.chargeState == 4 || timeVal <= 0 || b.energyRate <= 0.01)) {
-      ui::drawPopupValueRow(cr, ap, ix, ry, iw, 20.0, "schedule",
+      ui::drawPopupValueRow(p, ap, ix, ry, iw, 20.0, "schedule",
                             b.isCharging ? "Time to full:" : "Time to empty:",
                             formatBatTime(timeVal));
       ry += 24.0;
@@ -380,25 +401,25 @@ void BarPopups::renderPopupSnapshot(
       std::string lbl = (b.chargeState == 4)
                             ? "Fully charged"
                             : (b.chargeState == 1 ? "Charging:" : "Discharging:");
-      ui::drawPopupValueRow(cr, ap, ix, ry, iw, 20.0, "bolt", lbl,
+      ui::drawPopupValueRow(p, ap, ix, ry, iw, 20.0, "bolt", lbl,
                             b.chargeState == 4 ? "" : wbuf);
       ry += 24.0;
     }
     char hbuf[32];
     std::snprintf(hbuf, sizeof(hbuf), "%.1f%%", b.health);
-    ui::drawPopupValueRow(cr, ap, ix, ry, iw, 20.0, "heart_check", "Health:",
+    ui::drawPopupValueRow(p, ap, ix, ry, iw, 20.0, "heart_check", "Health:",
                           hbuf);
     return;
   }
 
   if (kind == PopupKind::Weather) {
     const auto &wd = svc.weather.data();
-    double tw = ui::measureUiText(cr, wd.city.empty() ? "City" : wd.city,
+    double tw = ui::measureUiText(&p, wd.city.empty() ? "City" : wd.city,
                                   ap.fontFamily.main, ap.fontSize.normal, 500)
                     .x;
     double hw = ap.fontSize.large + 6.0 + tw;
     double hx = r.x + (r.w - hw) * 0.5;
-    ui::drawSymbol(cr, "location_on", ap.fontSize.large,
+    ui::drawSymbol(p, "location_on", ap.fontSize.large,
                    ap.colors.colOnSurfaceVariant, hx + ap.fontSize.large * 0.5,
                    iy + 11.0, 0.0, 500);
     ui::UiTextOptions hopts;
@@ -406,7 +427,7 @@ void BarPopups::renderPopupSnapshot(
     hopts.sizePx = ap.fontSize.normal;
     hopts.weight = 500;
     hopts.elideRight = false;
-    ui::drawUiText(cr, wd.city.empty() ? "City" : wd.city,
+    ui::drawUiText(p, wd.city.empty() ? "City" : wd.city,
                    ap.colors.colOnSurfaceVariant,
                    Rect{hx + ap.fontSize.large + 6.0, iy, tw + 4.0, 22.0},
                    hopts);
@@ -416,7 +437,7 @@ void BarPopups::renderPopupSnapshot(
     sopts.sizePx = ap.fontSize.smaller;
     sopts.align = ui::Align::Center;
     sopts.elideRight = false;
-    ui::drawUiText(cr, wd.temp + " • Feels like " + wd.tempFeelsLike,
+    ui::drawUiText(p, wd.temp + " • Feels like " + wd.tempFeelsLike,
                    ap.colors.colOnSurfaceVariant, Rect{ix, iy + 22.0, iw, 18.0},
                    sopts);
 
@@ -435,7 +456,7 @@ void BarPopups::renderPopupSnapshot(
     for (int i = 0; i < 8; ++i) {
       int col = i % 2;
       int row = i / 2;
-      drawWeatherCard(cr, ap,
+      drawWeatherCard(p, ap,
                       Rect{ix + col * (cardW + gap), gy + row * (cardH + gap),
                            cardW, cardH},
                       cells[i].first, cells[i].second.first,
@@ -444,7 +465,7 @@ void BarPopups::renderPopupSnapshot(
 
     double fy = gy + 4 * cardH + 3 * gap + 6.0;
     sopts.weight = 500;
-    ui::drawUiText(cr, "Last refresh: " + wd.lastRefresh,
+    ui::drawUiText(p, "Last refresh: " + wd.lastRefresh,
                    ap.colors.colOnSurfaceVariant, Rect{ix, fy, iw, 18.0},
                    sopts);
     return;
@@ -456,7 +477,7 @@ void BarPopups::renderPopupSnapshot(
     double my = r.y + 12.0;
     double mw = r.w - 24.0;
     double hy = my + 13.0;
-    ui::drawSymbol(cr, rs.paused ? "pause_circle" : "screen_record", 20.0,
+    ui::drawSymbol(p, rs.paused ? "pause_circle" : "screen_record", 20.0,
                    rs.paused ? ap.colors.colOnSurfaceVariant
                              : ap.colors.colError,
                    mx + 10.0, hy, 1.0);
@@ -464,11 +485,11 @@ void BarPopups::renderPopupSnapshot(
     hopt.family = ap.fontFamily.main;
     hopt.sizePx = ap.fontSize.normal;
     hopt.weight = 500;
-    ui::drawUiText(cr, rs.paused ? "Paused" : "Recording",
+    ui::drawUiText(p, rs.paused ? "Paused" : "Recording",
                    ap.colors.colOnSurface, Rect{mx + 28.0, my, 120.0, 26.0},
                    hopt);
     double rx = mx + mw;
-    double dw = ui::measureUiText(cr, rs.formattedDuration,
+    double dw = ui::measureUiText(&p, rs.formattedDuration,
                                   ap.fontFamily.numbers, ap.fontSize.small, 450,
                                   0)
                     .x;
@@ -477,21 +498,21 @@ void BarPopups::renderPopupSnapshot(
     dopt.family = ap.fontFamily.numbers;
     dopt.sizePx = ap.fontSize.small;
     dopt.width = 0;
-    ui::drawUiText(cr, rs.formattedDuration, ap.colors.colOnSurfaceVariant,
+    ui::drawUiText(p, rs.formattedDuration, ap.colors.colOnSurfaceVariant,
                    Rect{rx, my, dw + 2.0, 26.0}, dopt);
     rx -= 8.0;
     if (rs.mic) {
-      ui::drawSymbol(cr, "mic", 16.0, ap.colors.colOnSurfaceVariant, rx - 8.0,
+      ui::drawSymbol(p, "mic", 16.0, ap.colors.colOnSurfaceVariant, rx - 8.0,
                      hy, 0.0);
       rx -= 22.0;
     }
     if (rs.deviceAudio) {
-      ui::drawSymbol(cr, "volume_up", 16.0, ap.colors.colOnSurfaceVariant,
+      ui::drawSymbol(p, "volume_up", 16.0, ap.colors.colOnSurfaceVariant,
                      rx - 8.0, hy, 0.0);
       rx -= 22.0;
     }
     if (!rs.mic && !rs.deviceAudio) {
-      ui::drawSymbol(cr, "volume_off", 16.0, ap.colors.colOnSurfaceVariant,
+      ui::drawSymbol(p, "volume_off", 16.0, ap.colors.colOnSurfaceVariant,
                      rx - 8.0, hy, 0.0);
     }
 
@@ -499,25 +520,25 @@ void BarPopups::renderPopupSnapshot(
     double by = my + 36.0;
     Rect pauseR{mx, by, bw, 36.0};
     Rect stopR{mx + bw + 8.0, by, bw, 36.0};
-    lui::drawRoundedRect(cr, pauseR.x, pauseR.y, pauseR.w, pauseR.h,
-                         ap.rounding.small, ap.colors.colSecondaryContainer);
-    ui::drawSymbol(cr, rs.paused ? "play_arrow" : "pause", 18.0,
+    p.fillRoundedRect(pauseR, CornerRadii::all(ap.rounding.small),
+                      ap.colors.colSecondaryContainer);
+    ui::drawSymbol(p, rs.paused ? "play_arrow" : "pause", 18.0,
                    ap.colors.colOnSecondaryContainer,
                    pauseR.x + pauseR.w * 0.5 - 26.0, pauseR.y + 18.0, 1.0);
     ui::UiTextOptions bopt;
     bopt.family = ap.fontFamily.main;
     bopt.sizePx = ap.fontSize.small;
     bopt.align = ui::Align::Left;
-    ui::drawUiText(cr, rs.paused ? "Resume" : "Pause",
+    ui::drawUiText(p, rs.paused ? "Resume" : "Pause",
                    ap.colors.colOnSecondaryContainer,
                    Rect{pauseR.x + pauseR.w * 0.5 - 12.0, pauseR.y, 70.0, 36.0},
                    bopt);
 
-    lui::drawRoundedRect(cr, stopR.x, stopR.y, stopR.w, stopR.h,
-                         ap.rounding.small, ap.colors.colErrorContainer);
-    ui::drawSymbol(cr, "stop", 18.0, ap.colors.colOnErrorContainer,
+    p.fillRoundedRect(stopR, CornerRadii::all(ap.rounding.small),
+                      ap.colors.colErrorContainer);
+    ui::drawSymbol(p, "stop", 18.0, ap.colors.colOnErrorContainer,
                    stopR.x + stopR.w * 0.5 - 20.0, stopR.y + 18.0, 1.0);
-    ui::drawUiText(cr, "Stop", ap.colors.colOnErrorContainer,
+    ui::drawUiText(p, "Stop", ap.colors.colOnErrorContainer,
                    Rect{stopR.x + stopR.w * 0.5 - 6.0, stopR.y, 50.0, 36.0},
                    bopt);
     return;
@@ -542,18 +563,18 @@ void BarPopups::renderPopupSnapshot(
                                    : ap.colors.colLayer1;
       Color bFg = dragOutsideToPin ? ap.colors.colOnPrimaryContainer
                                    : ap.colors.colSubtext;
-      lui::drawRoundedRect(cr, banner.x, banner.y, banner.w, banner.h, 11.0,
-                           bBg,
-                           dragOutsideToPin ? ap.colors.colPrimary
-                                            : Color{0, 0, 0, 0},
-                           dragOutsideToPin ? 1.0 : 0.0);
-      ui::drawSymbol(cr, "push_pin", 12.0, bFg, banner.x + 12.0,
+      p.fillRoundedRect(banner, CornerRadii::all(11.0), bBg);
+      if (dragOutsideToPin) {
+        p.strokeRoundedRect(banner, CornerRadii::all(11.0),
+                            ap.colors.colPrimary, 1.0);
+      }
+      ui::drawSymbol(p, "push_pin", 12.0, bFg, banner.x + 12.0,
                      banner.y + 11.0, dragOutsideToPin ? 1.0 : 0.0);
       ui::UiTextOptions bopts;
       bopts.family = ap.fontFamily.main;
       bopts.sizePx = ap.fontSize.smallest;
       bopts.weight = 500;
-      ui::drawUiText(cr, dragOutsideToPin ? "Release to pin" : "Drag out to pin",
+      ui::drawUiText(p, dragOutsideToPin ? "Release to pin" : "Drag out to pin",
                      bFg,
                      Rect{banner.x + 22.0, banner.y,
                           std::max(10.0, banner.w - 28.0), banner.h},
@@ -564,33 +585,26 @@ void BarPopups::renderPopupSnapshot(
     auto drawIcon = [&](const TrayItemInfo *it, double cx, double cy,
                         double sz) {
       if (it->useSymbolFallback && !it->fallbackSymbol.empty()) {
-        ui::drawSymbol(cr, it->fallbackSymbol, sz * 0.9, ap.colors.colOnLayer0,
+        ui::drawSymbol(p, it->fallbackSymbol, sz * 0.9, ap.colors.colOnLayer0,
                        cx, cy, 1.0);
         return;
       }
-      cairo_surface_t *surf = nullptr;
+      ltk::Image img;
       if (!it->iconName.empty()) {
-        surf = svc.icons.getTrayIconSurface(it->iconName, 20,
-                                            cfg.trayMonochromeIcons,
-                                            ap.colors.colOnLayer0,
-                                            it->iconThemePath);
+        img = svc.icons.getTrayIcon(it->iconName, 20, cfg.trayMonochromeIcons,
+                                    ap.colors.colOnLayer0, it->iconThemePath);
       }
-      if (!surf && it->pixmap) {
+      if (!img.valid() && it->pixmap.valid()) {
         std::string cacheKey = it->service + ":" + std::to_string(it->pixmapGen);
-        surf = svc.icons.getTrayFromRawSurface(
-            it->pixmap, cacheKey, 20, cfg.trayMonochromeIcons,
-            ap.colors.colOnLayer0);
+        img = svc.icons.getTrayFromImage(it->pixmap, cacheKey, 20,
+                                         cfg.trayMonochromeIcons,
+                                         ap.colors.colOnLayer0);
       }
-      if (surf) {
-        cairo_save(cr);
-        cairo_translate(cr, cx - sz * 0.5, cy - sz * 0.5);
-        double sc = sz / static_cast<double>(cairo_image_surface_get_width(surf));
-        cairo_scale(cr, sc, sc);
-        cairo_set_source_surface(cr, surf, 0, 0);
-        cairo_paint(cr);
-        cairo_restore(cr);
+      if (img.valid()) {
+        p.drawImage(img, {cx - sz * 0.5, cy - sz * 0.5, sz, sz},
+                    ltk::ImageFit::Contain);
       } else {
-        ui::drawSymbol(cr, "apps", 16.0, ap.colors.colOnLayer0, cx, cy, 0.0);
+        ui::drawSymbol(p, "apps", 16.0, ap.colors.colOnLayer0, cx, cy, 0.0);
       }
     };
 
@@ -606,33 +620,26 @@ void BarPopups::renderPopupSnapshot(
                                 : (unpinned[i]->id == dragItemId));
       if (isDragged) {
         draggedItem = unpinned[i];
-        cairo_save(cr);
-        double dash[2] = {3.5, 3.0};
-        cairo_set_dash(cr, dash, 2, 0.0);
-        lui::roundedRectPath(cr, cellR.x + 2.0, cellR.y + 2.0, cellR.w - 4.0,
-                             cellR.h - 4.0, 9.0);
-        lui::setColor(cr, ap.colors.colPrimary.withAlpha(0.14));
-        cairo_fill_preserve(cr);
-        lui::setColor(cr, ap.colors.colPrimary.withAlpha(0.65));
-        cairo_set_line_width(cr, 1.0);
-        cairo_stroke(cr);
-        cairo_restore(cr);
+        ui::drawDashedRoundedRect(
+            p, {cellR.x + 2.0, cellR.y + 2.0, cellR.w - 4.0, cellR.h - 4.0},
+            9.0, ap.colors.colPrimary.withAlpha(0.14),
+            ap.colors.colPrimary.withAlpha(0.65), 1.0, 3.5, 3.0);
         continue;
       }
       if (i == hoveredIdx && dragItemId.empty()) {
-        lui::drawRoundedRect(cr, cellR.x, cellR.y, cellR.w, cellR.h, 10.0,
-                             ap.colors.colLayer1Hover);
+        p.fillRoundedRect(cellR, CornerRadii::all(10.0),
+                          ap.colors.colLayer1Hover);
       }
       drawIcon(unpinned[i], cellR.x + cell * 0.5, cellR.y + cell * 0.5, 20.0);
     }
 
     if (draggedItem) {
       double fsz = 34.0;
-      lui::drawSoftShadow(cr, dragX - fsz * 0.5, dragY - fsz * 0.5, fsz, fsz,
-                          11.0, ap.colors.colShadow, 8.0, 2.0);
-      lui::drawRoundedRect(cr, dragX - fsz * 0.5, dragY - fsz * 0.5, fsz, fsz,
-                           11.0, ap.colors.colSecondaryContainer,
-                           ap.colors.colPrimary, 1.2);
+      Rect dr{dragX - fsz * 0.5, dragY - fsz * 0.5, fsz, fsz};
+      CornerRadii drad = CornerRadii::all(11.0);
+      p.drawShadow(dr, drad, ap.colors.colShadow, 8.0, 2.0);
+      p.fillRoundedRect(dr, drad, ap.colors.colSecondaryContainer);
+      p.strokeRoundedRect(dr, drad, ap.colors.colPrimary, 1.2);
       drawIcon(draggedItem, dragX, dragY, 22.0);
     }
   }
@@ -664,39 +671,46 @@ void BarPopups::presentSurface(const BarPopupAnchor &anchor, bool dismissable) {
   int aw = std::max(1, static_cast<int>(std::round(anchor.anchorRect.w)));
   int ah = std::max(1, static_cast<int>(std::round(anchor.anchorRect.h)));
 
-  bool wasClosing = closing_;
-  closing_ = false;
+  bool wasClosing = host_.isPopupClosing();
   bool needCreate = (!surface_.isCreated() ||
                      surface_.parentLayer() != anchor.parentLayer);
   bool isNewOrChanged = (needCreate || wasClosing || prevKind_ != kind_);
   prevKind_ = kind_;
-  if (isNewOrChanged) {
-    uint64_t now = steadyNowMs();
-    openSpatial_.animateFromTo(0.0, 1.0, motion::spatialFast(), now);
-    openAlpha_.animateFromTo(0.0, 1.0, motion::effectsFast(), now);
-  }
 
-  int ix = static_cast<int>(cardRect_.x);
-  int iy = static_cast<int>(cardRect_.y);
-  int iw = static_cast<int>(cardRect_.w);
-  int ih = static_cast<int>(cardRect_.h);
+  ltk::wayland::PopupConfig pcfg;
+  pcfg.parentLayer = anchor.parentLayer;
+  pcfg.width = winW;
+  pcfg.height = winH;
+  pcfg.anchorRect = {ax, ay, aw, ah};
+  pcfg.placement = anchor.barAtBottom ? ltk::wayland::PopupPlacement::Above
+                                      : ltk::wayland::PopupPlacement::Below;
+  pcfg.offsetX = 0;
+  pcfg.offsetY = offsetY;
+  pcfg.grab = false;
+  pcfg.interactive = dismissable;
+  pcfg.hasCustomInputRect = dismissable;
+  pcfg.inputRect = {static_cast<int>(cardRect_.x),
+                    static_cast<int>(cardRect_.y),
+                    static_cast<int>(cardRect_.w),
+                    static_cast<int>(cardRect_.h)};
 
   if (needCreate) {
-    surface_.create(anchor.parentLayer, winW, winH, ax, ay, aw, ah,
-                    anchor.barAtBottom, offsetY, dismissable, ix, iy, iw, ih);
-  } else if (!surface_.reposition(winW, winH, ax, ay, aw, ah,
-                                  anchor.barAtBottom, offsetY, dismissable, ix,
-                                  iy, iw, ih)) {
-    surface_.create(anchor.parentLayer, winW, winH, ax, ay, aw, ah,
-                    anchor.barAtBottom, offsetY, dismissable, ix, iy, iw, ih);
+    surface_.create(pcfg);
+  } else if (!surface_.reposition(pcfg)) {
+    surface_.create(pcfg);
+  }
+  if (isNewOrChanged) {
+    host_.openFromPivot({cardRect_.x + cardRect_.w * 0.5,
+                         anchor.barAtBottom ? (cardRect_.y + cardRect_.h)
+                                            : cardRect_.y});
   }
   if (dismissable) {
     if (surface_.isConfigured())
-      wl_.addDismissableSurface(surface_.surface(), [this]() { hideAll(); });
-  } else if (surface_.surface()) {
-    wl_.removeDismissableSurface(surface_.surface());
+      wl_.addDismissableSurface(surface_.wlSurface(), [this]() { hideAll(); });
+  } else if (surface_.wlSurface()) {
+    wl_.removeDismissableSurface(surface_.wlSurface());
   }
-  surface_.requestFrame();
+  host_.requestRedraw();
 }
 
 void BarPopups::showHoverPopup(PopupKind kind, const BarPopupAnchor &anchor,
@@ -710,7 +724,7 @@ void BarPopups::showHoverPopup(PopupKind kind, const BarPopupAnchor &anchor,
 }
 
 void BarPopups::showRecordingPopup(const BarPopupAnchor &anchor) {
-  if (!closing_ && kind_ == PopupKind::Recording) {
+  if (!host_.isPopupClosing() && kind_ == PopupKind::Recording) {
     hideAll();
     return;
   }
@@ -720,7 +734,7 @@ void BarPopups::showRecordingPopup(const BarPopupAnchor &anchor) {
 }
 
 void BarPopups::showTrayOverflow(const BarPopupAnchor &anchor) {
-  if (!closing_ && kind_ == PopupKind::TrayOverflow) {
+  if (!host_.isPopupClosing() && kind_ == PopupKind::TrayOverflow) {
     hideAll();
     return;
   }
@@ -733,7 +747,7 @@ void BarPopups::showTrayMenu(const TrayItemInfo &item,
                              const BarPopupAnchor &anchor) {
   cancelOverflowDrag();
   activeTrayItem_ = item;
-  activeTrayItem_.pixmap = nullptr;
+  activeTrayItem_.pixmap = {};
   menuStack_.clear();
   menuStack_.push_back({item.title, {}});
   menuLoading_ = item.hasMenu;
@@ -746,7 +760,7 @@ void BarPopups::showTrayMenu(const TrayItemInfo &item,
     auto alive = alive_;
     svc_.tray.fetchMenuAsync(item, [this, alive, reqGen](
                                        std::vector<TrayMenuEntry> entries) {
-      if (!*alive || reqGen != menuRequestGen_ || closing_ ||
+      if (!*alive || reqGen != menuRequestGen_ || host_.isPopupClosing() ||
           kind_ != PopupKind::TrayMenu)
         return;
       menuLoading_ = false;
@@ -777,7 +791,8 @@ void BarPopups::cancelOverflowDrag() {
   overflowDragService_.clear();
   overflowDragOutsideToPin_ = false;
   overflowPreviewOrder_.clear();
-  wl_.setCursor(CursorKind::Default);
+  desiredCursor_ = ltk::wayland::CursorKind::Default;
+  wl_.setCursor(desiredCursor_);
 }
 
 void BarPopups::commitOverflowReorder() {
@@ -785,7 +800,6 @@ void BarPopups::commitOverflowReorder() {
     return;
   const auto &cfg = svc_.cfg.config();
   std::vector<std::string> fullOrder;
-  // Keep pinned items first in their existing order, then updated overflow order
   auto pinned = svc_.tray.pinnedItems(
       cfg.trayPinnedItems, cfg.trayInvertPinnedItems, cfg.trayFilterPassive,
       cfg.trayOrder);
@@ -824,7 +838,7 @@ void BarPopups::openMenuEntry(const TrayMenuEntry &entry) {
     svc_.tray.fetchSubMenuAsync(
         activeTrayItem_, entry.id,
         [this, alive, reqGen](std::vector<TrayMenuEntry> sub) {
-          if (!*alive || reqGen != menuRequestGen_ || closing_ ||
+          if (!*alive || reqGen != menuRequestGen_ || host_.isPopupClosing() ||
               kind_ != PopupKind::TrayMenu)
             return;
           menuLoading_ = false;
@@ -843,31 +857,33 @@ void BarPopups::finishHide(bool fireCallback) {
   ++menuRequestGen_;
   menuLoading_ = false;
   dismissable_ = false;
-  closing_ = false;
+  pointerInside_ = false;
   kind_ = PopupKind::None;
   prevKind_ = PopupKind::None;
   anchor_ = {};
   menuStack_.clear();
   hitRects_.clear();
   hoveredIdx_ = -1;
-  openSpatial_.setImmediate(1.0);
-  openAlpha_.setImmediate(1.0);
-  if (surface_.surface())
-    wl_.removeDismissableSurface(surface_.surface());
+  host_.resetPopupAnimation();
+  if (surface_.wlSurface())
+    wl_.removeDismissableSurface(surface_.wlSurface());
   surface_.destroy();
   if (fireCallback && onClosed)
     onClosed();
 }
 
 void BarPopups::hideImmediate() {
-  if (kind_ == PopupKind::None && !closing_ && !surface_.isCreated())
+  if (kind_ == PopupKind::None && !host_.isPopupClosing() &&
+      !surface_.isCreated())
     return;
+  host_.resetPopupAnimation();
   finishHide(true);
 }
 
 void BarPopups::hideImmediateForParent(zwlr_layer_surface_v1 *parent) {
   if (!parent || surface_.parentLayer() != parent)
     return;
+  host_.resetPopupAnimation();
   finishHide(true);
 }
 
@@ -876,46 +892,31 @@ void BarPopups::hide(PopupKind onlyKind) {
     return;
   if (kind_ == PopupKind::None && !surface_.isCreated())
     return;
-  if (closing_)
+  if (host_.isPopupClosing())
     return;
   cancelOverflowDrag();
   ++menuRequestGen_;
   menuLoading_ = false;
   dismissable_ = false;
   hoveredIdx_ = -1;
-  closing_ = true;
-  if (surface_.surface())
-    wl_.removeDismissableSurface(surface_.surface());
-  surface_.setInputRect(0, 0, 0, 0);
-  surface_.commitState();
-  uint64_t now = steadyNowMs();
-  openSpatial_.animateTo(0.0, motion::spatialDefault(), now);
-  openAlpha_.animateTo(0.0, SpringSpec{500.0, 1.0, 0.001, 0.005}, now);
-  surface_.requestFrame();
-}
-
-void BarPopups::tick(uint64_t nowMs) {
-  bool moved = openSpatial_.update(nowMs);
-  moved |= openAlpha_.update(nowMs);
-  if (closing_ &&
-      ((!openAlpha_.running() && !openSpatial_.running()) ||
-       (openAlpha_.value() <= 0.01 && openSpatial_.value() <= 0.02))) {
+  if (surface_.wlSurface())
+    wl_.removeDismissableSurface(surface_.wlSurface());
+  surface_.clearInputRegion();
+  surface_.commit();
+  if (!surface_.isConfigured() || ltk::snapAnimations()) {
     finishHide(true);
     return;
   }
-  if ((dirty_ || moved) && surface_.isCreated()) {
-    dirty_ = false;
-    surface_.requestFrame();
-  }
+  host_.closeToPivot([this]() { finishHide(true); });
 }
 
+void BarPopups::tick(uint64_t) {}
+
 uint64_t BarPopups::nextWakeupMs(uint64_t) const {
-  if (closing_ || openSpatial_.running() || openAlpha_.running())
-    return surface_.isFramePending() ? 50 : 0;
   return std::numeric_limits<uint64_t>::max();
 }
 
-void BarPopups::render(cairo_t *cr, int, int) {
+void BarPopups::render(ltk::Painter &p, int, int) {
   if (kind_ == PopupKind::None)
     return;
   hitRects_.clear();
@@ -926,22 +927,7 @@ void BarPopups::render(cairo_t *cr, int, int) {
        !overflowPreviewOrder_.empty())
           ? &overflowPreviewOrder_
           : nullptr;
-  double sp = openSpatial_.value();
-  double al = std::clamp(openAlpha_.value(), 0.0, 1.0);
-  if (al <= 0.005)
-    return;
-  double slideY = (1.0 - sp) * (anchor_.barAtBottom ? 8.0 : -8.0);
-  double sc = std::max(0.85, 0.94 + 0.06 * sp);
-  double pivotX = cardRect_.x + cardRect_.w * 0.5;
-  double pivotY = anchor_.barAtBottom ? (cardRect_.y + cardRect_.h) : cardRect_.y;
-
-  cairo_save(cr);
-  cairo_translate(cr, pivotX, pivotY + slideY);
-  cairo_scale(cr, sc, sc);
-  cairo_translate(cr, -pivotX, -pivotY);
-  if (al < 0.999)
-    cairo_push_group(cr);
-  renderPopupSnapshot(cr, svc_, kind_, cardRect_, tooltipText_,
+  renderPopupSnapshot(p, svc_, kind_, cardRect_, tooltipText_,
                       kind_ == PopupKind::TrayMenu ? &activeTrayItem_ : nullptr,
                       curMenu, menuStack_.size() > 1, hoveredIdx_, menuLoading_,
                       orderOverride,
@@ -949,11 +935,6 @@ void BarPopups::render(cairo_t *cr, int, int) {
                       overflowDragOutsideToPin_, overflowDragX_,
                       overflowDragY_,
                       overflowDragging_ ? overflowDragService_ : "");
-  if (al < 0.999) {
-    cairo_pop_group_to_source(cr);
-    cairo_paint_with_alpha(cr, al);
-  }
-  cairo_restore(cr);
 
   if (kind_ == PopupKind::Recording) {
     double mx = cardRect_.x + 12.0;
@@ -1014,7 +995,8 @@ void BarPopups::handleMotion(double x, double y) {
     double dist = std::hypot(x - overflowDragStartX_, y - overflowDragStartY_);
     if (!overflowDragging_ && dist >= 6.0) {
       overflowDragging_ = true;
-      wl_.setCursor(CursorKind::Grabbing);
+      desiredCursor_ = ltk::wayland::CursorKind::Grabbing;
+      wl_.setCursor(desiredCursor_);
       const auto &cfg = svc_.cfg.config();
       auto unpinned = svc_.tray.unpinnedItems(
           cfg.trayPinnedItems, cfg.trayInvertPinnedItems, cfg.trayFilterPassive,
@@ -1056,7 +1038,7 @@ void BarPopups::handleMotion(double x, double y) {
           }
         }
       }
-      surface_.requestFrame();
+      host_.requestRedraw();
     }
     return;
   }
@@ -1072,18 +1054,22 @@ void BarPopups::handleMotion(double x, double y) {
   }
   if (next != hoveredIdx_) {
     hoveredIdx_ = next;
-    wl_.setCursor(next >= 0 ? CursorKind::Pointer : CursorKind::Default);
-    surface_.requestFrame();
+    desiredCursor_ = next >= 0 ? ltk::wayland::CursorKind::Pointer
+                               : ltk::wayland::CursorKind::Default;
+    wl_.setCursor(desiredCursor_);
+    host_.requestRedraw();
   }
 }
 
 void BarPopups::handleLeave() {
+  pointerInside_ = false;
   if (overflowDragging_)
     return;
   if (hoveredIdx_ != -1) {
     hoveredIdx_ = -1;
-    wl_.setCursor(CursorKind::Default);
-    surface_.requestFrame();
+    desiredCursor_ = ltk::wayland::CursorKind::Default;
+    wl_.setCursor(desiredCursor_);
+    host_.requestRedraw();
   }
 }
 

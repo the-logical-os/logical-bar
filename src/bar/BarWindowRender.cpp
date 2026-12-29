@@ -35,30 +35,30 @@ constexpr double kWsIconSizeShrinked = kWsButtonW * 0.55;            // 14.3
 constexpr double kWsIconMarginShrinked = -1.5;
 constexpr double kBarGroupPad = 5.0;
 
-void drawScrollHint(cairo_t *cr, const AppearancePalette &ap, double x,
+void drawScrollHint(ltk::Painter &p, const AppearancePalette &ap, double x,
                     double cy, const std::string &icon, bool alignRight,
                     double alpha) {
   if (alpha <= 0.01)
     return;
   double iconX = alignRight ? (x - 7.0) : (x + 7.0);
   Color col = ap.colors.colSubtext.withAlpha(alpha);
-  ui::drawSymbol(cr, "keyboard_arrow_up", 14.0, col, iconX, cy - 9.0, 0.0);
-  ui::drawSymbol(cr, icon, 14.0, col, iconX, cy, 0.0);
-  ui::drawSymbol(cr, "keyboard_arrow_down", 14.0, col, iconX, cy + 9.0, 0.0);
+  ui::drawSymbol(p, "keyboard_arrow_up", 14.0, col, iconX, cy - 9.0, 0.0);
+  ui::drawSymbol(p, icon, 14.0, col, iconX, cy, 0.0);
+  ui::drawSymbol(p, "keyboard_arrow_down", 14.0, col, iconX, cy + 9.0, 0.0);
 }
 
-void drawBarGroupBg(cairo_t *cr, const AppearancePalette &ap, const Rect &r,
+void drawBarGroupBg(ltk::Painter &p, const AppearancePalette &ap, const Rect &r,
                     bool borderless) {
   if (borderless || r.w <= 1.0)
     return;
-  lui::drawRoundedRect(cr, r.x, r.y + 4.0, r.w, std::max(0.0, r.h - 8.0),
-                       ap.rounding.small, ap.colors.colLayer1);
+  p.fillRoundedRect({r.x, r.y + 4.0, r.w, std::max(0.0, r.h - 8.0)},
+                    CornerRadii::all(ap.rounding.small), ap.colors.colLayer1);
 }
 
-void drawVerticalSeparator(cairo_t *cr, const AppearancePalette &ap, double x,
+void drawVerticalSeparator(ltk::Painter &p, const AppearancePalette &ap, double x,
                            double barY, double barH) {
   double margin = ap.sizes.baseBarHeight / 3.0;
-  ui::drawDivider(cr, x, barY + margin, barH - margin * 2.0, true,
+  ui::drawDivider(p, x, barY + margin, barH - margin * 2.0, true,
                   ap.colors.colOutlineVariant);
 }
 
@@ -70,98 +70,6 @@ double effPresenceRaw(double snapVal, bool cond) {
 
 double effPresence(double snapVal, bool cond) {
   return std::clamp(effPresenceRaw(snapVal, cond), 0.0, 1.0);
-}
-
-void boxBlurArgb32Pass(const std::vector<uint8_t> &src,
-                       std::vector<uint8_t> &dst, int w, int h, int radius,
-                       bool horizontal) {
-  if (radius <= 0) {
-    dst = src;
-    return;
-  }
-  const int win = radius * 2 + 1;
-  const int outer = horizontal ? h : w;
-  const int inner = horizontal ? w : h;
-  for (int o = 0; o < outer; ++o) {
-    int sum[4] = {0, 0, 0, 0};
-    for (int k = -radius; k <= radius; ++k) {
-      int i = std::clamp(k, 0, inner - 1);
-      int idx = horizontal ? ((o * w + i) * 4) : ((i * w + o) * 4);
-      sum[0] += src[idx + 0];
-      sum[1] += src[idx + 1];
-      sum[2] += src[idx + 2];
-      sum[3] += src[idx + 3];
-    }
-    for (int i = 0; i < inner; ++i) {
-      int dstIdx = horizontal ? ((o * w + i) * 4) : ((i * w + o) * 4);
-      dst[dstIdx + 0] = static_cast<uint8_t>((sum[0] + radius) / win);
-      dst[dstIdx + 1] = static_cast<uint8_t>((sum[1] + radius) / win);
-      dst[dstIdx + 2] = static_cast<uint8_t>((sum[2] + radius) / win);
-      dst[dstIdx + 3] = static_cast<uint8_t>((sum[3] + radius) / win);
-
-      int remI = std::clamp(i - radius, 0, inner - 1);
-      int addI = std::clamp(i + radius + 1, 0, inner - 1);
-      int remIdx = horizontal ? ((o * w + remI) * 4) : ((remI * w + o) * 4);
-      int addIdx = horizontal ? ((o * w + addI) * 4) : ((addI * w + o) * 4);
-      sum[0] += src[addIdx + 0] - src[remIdx + 0];
-      sum[1] += src[addIdx + 1] - src[remIdx + 1];
-      sum[2] += src[addIdx + 2] - src[remIdx + 2];
-      sum[3] += src[addIdx + 3] - src[remIdx + 3];
-    }
-  }
-}
-
-void boxBlur2Pass(std::vector<uint8_t> &buf, std::vector<uint8_t> &tmp, int w,
-                  int h, int radius) {
-  if (radius <= 0)
-    return;
-  for (int pass = 0; pass < 2; ++pass) {
-    boxBlurArgb32Pass(buf, tmp, w, h, radius, true);
-    boxBlurArgb32Pass(tmp, buf, w, h, radius, false);
-  }
-}
-
-void blurArgb32Surface(cairo_surface_t *surf, double radiusPx) {
-  if (!surf || radiusPx <= 0.05)
-    return;
-  cairo_surface_flush(surf);
-  int w = cairo_image_surface_get_width(surf);
-  int h = cairo_image_surface_get_height(surf);
-  int stride = cairo_image_surface_get_stride(surf);
-  uint8_t *data = cairo_image_surface_get_data(surf);
-  if (!data || w <= 0 || h <= 0)
-    return;
-
-  const size_t rowBytes = static_cast<size_t>(w) * 4;
-  const size_t totalBytes = rowBytes * static_cast<size_t>(h);
-  thread_local std::vector<uint8_t> buf0;
-  thread_local std::vector<uint8_t> buf1;
-  thread_local std::vector<uint8_t> tmp;
-  buf0.resize(totalBytes);
-  tmp.resize(totalBytes);
-  for (int y = 0; y < h; ++y) {
-    std::memcpy(buf0.data() + static_cast<size_t>(y) * rowBytes,
-                data + y * stride, rowBytes);
-  }
-
-  int r0 = std::max(0, static_cast<int>(std::floor(radiusPx)));
-  double frac = radiusPx - static_cast<double>(r0);
-  if (frac < 0.02) {
-    boxBlur2Pass(buf0, tmp, w, h, r0);
-  } else {
-    buf1 = buf0;
-    boxBlur2Pass(buf0, tmp, w, h, r0);
-    boxBlur2Pass(buf1, tmp, w, h, r0 + 1);
-    for (size_t i = 0; i < totalBytes; ++i) {
-      buf0[i] = static_cast<uint8_t>(
-          std::round(buf0[i] * (1.0 - frac) + buf1[i] * frac));
-    }
-  }
-  for (int y = 0; y < h; ++y) {
-    std::memcpy(data + y * stride,
-                buf0.data() + static_cast<size_t>(y) * rowBytes, rowBytes);
-  }
-  cairo_surface_mark_dirty(surf);
 }
 
 bool isFlexibleWidget(const std::string &id) {
@@ -182,7 +90,7 @@ bool hasWidgetInList(const std::vector<std::string> &list,
 
 } // namespace
 
-BarLayoutMetrics computeBarLayout(cairo_t *cr, BarServices &svc,
+BarLayoutMetrics computeBarLayout(const ltk::Painter *p, BarServices &svc,
                                   const std::string &monitorName, int winW,
                                   int winH, const BarAnimSnapshot &anim) {
   const auto &cfg = svc.cfg.config();
@@ -238,7 +146,7 @@ BarLayoutMetrics computeBarLayout(cairo_t *cr, BarServices &svc,
       (cfg.policyAi != 0) || cfg.translatorEnable || (cfg.policyWeeb != 0);
   m.showActiveWindow = (m.useShortenedForm == 0);
 
-  double num100W = ui::measureUiText(cr, "100", ap.fontFamily.main,
+  double num100W = ui::measureUiText(p, "100", ap.fontFamily.main,
                                      ap.fontSize.small, 450, 100)
                        .x;
   double oneResW = 20.0 + 2.0 + num100W;
@@ -301,7 +209,7 @@ BarLayoutMetrics computeBarLayout(cairo_t *cr, BarServices &svc,
     layoutW = std::max(
         16.0,
         std::ceil(
-            ui::measureUiText(cr, layoutAbbr, ap.fontFamily.main, layoutFsz, 450)
+            ui::measureUiText(p, layoutAbbr, ap.fontFamily.main, layoutFsz, 450)
                 .x) +
             2.0);
     if (anim.layoutAnimatedW >= 0.0)
@@ -335,7 +243,7 @@ BarLayoutMetrics computeBarLayout(cairo_t *cr, BarServices &svc,
   double recW = 0.0;
   if (recP > 0.01) {
     double dw =
-        ui::measureUiText(cr, svc.recording.state().formattedDuration,
+        ui::measureUiText(p, svc.recording.state().formattedDuration,
                           ap.fontFamily.numbers, ap.fontSize.small, 500, 0)
             .x;
     recW = ((svc.recording.state().paused ? 16.0 : 8.0) + 6.0 + dw + 16.0) *
@@ -345,7 +253,7 @@ BarLayoutMetrics computeBarLayout(cairo_t *cr, BarServices &svc,
   double weatherW = 0.0;
   if (cfg.weatherEnable) {
     const auto &wd = svc.weather.data();
-    double tw = ui::measureUiText(cr, wd.temp, ap.fontFamily.main,
+    double tw = ui::measureUiText(p, wd.temp, ap.fontFamily.main,
                                   ap.fontSize.small, 450)
                     .x;
     weatherW = ap.fontSize.large + 4.0 + tw + 10.0 * 2.0 + kBarGroupPad * 2.0;
@@ -425,7 +333,7 @@ BarLayoutMetrics computeBarLayout(cairo_t *cr, BarServices &svc,
     if (pinned.empty() && ovP <= 0.01 && anim.disappearingTray.empty())
       return;
 
-    double dotW = ui::measureUiText(cr, "•", ap.fontFamily.main,
+    double dotW = ui::measureUiText(p, "•", ap.fontFamily.main,
                                     ap.fontSize.larger, 450)
                       .x;
     double leftLimit = alloc.x;
@@ -466,7 +374,7 @@ BarLayoutMetrics computeBarLayout(cairo_t *cr, BarServices &svc,
         break;
       double iy = m.barContentY + (m.barContentH - 20.0) * 0.5;
       TrayItemInfo copy = *pinned[i];
-      copy.pixmap = nullptr;
+      copy.pixmap = {};
       fitPinned.insert(fitPinned.begin(), std::move(copy));
       fitRects.insert(fitRects.begin(), Rect{ix, iy, 20.0, 20.0});
       tCursor = ix - 15.0 * ip;
@@ -488,7 +396,7 @@ BarLayoutMetrics computeBarLayout(cairo_t *cr, BarServices &svc,
         m.unpinnedTray.reserve(unpinned.size());
         for (const auto *u : unpinned) {
           TrayItemInfo copy = *u;
-          copy.pixmap = nullptr;
+          copy.pixmap = {};
           m.unpinnedTray.push_back(std::move(copy));
         }
       }
@@ -845,46 +753,41 @@ BarLayoutMetrics computeBarLayout(cairo_t *cr, BarServices &svc,
   return m;
 }
 
-void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
-               int winW, int winH, const BarAnimSnapshot &anim,
-               BarLayoutMetrics *outLayout) {
+void renderBar(ltk::Painter &p, BarServices &svc,
+               const std::string &monitorName, int winW, int winH,
+               const BarAnimSnapshot &anim, BarLayoutMetrics *outLayout) {
   const auto &cfg = svc.cfg.config();
   const auto &ap = svc.cfg.appearance();
   BarLayoutMetrics m =
-      computeBarLayout(cr, svc, monitorName, winW, winH, anim);
+      computeBarLayout(&p, svc, monitorName, winW, winH, anim);
   if (outLayout)
     *outLayout = m;
 
   // 1. Background (Hug / Float / Plain)
   if (cfg.showBackground) {
     if (cfg.cornerStyle == 1) {
-      if (cfg.floatStyleShadow) {
-        lui::drawSoftShadow(cr, m.barBgRect.x, m.barBgRect.y, m.barBgRect.w,
-                            m.barBgRect.h, ap.rounding.windowRounding,
-                            ap.colors.colShadow, 9.0, 1.0);
-      }
-      lui::drawRoundedRect(cr, m.barBgRect.x, m.barBgRect.y, m.barBgRect.w,
-                           m.barBgRect.h, ap.rounding.windowRounding,
-                           ap.colors.colLayer0, ap.colors.colLayer0Border, 1.0);
+      CornerRadii wr = CornerRadii::all(ap.rounding.windowRounding);
+      if (cfg.floatStyleShadow)
+        p.drawShadow(m.barBgRect, wr, ap.colors.colShadow, 9.0, 1.0);
+      p.fillRoundedRect(m.barBgRect, wr, ap.colors.colLayer0);
+      p.strokeRoundedRect(m.barBgRect, wr, ap.colors.colLayer0Border, 1.0);
     } else {
-      lui::drawRoundedRect(cr, m.barBgRect.x, m.barBgRect.y, m.barBgRect.w,
-                           m.barBgRect.h, 0.0, ap.colors.colLayer0);
+      p.fillRect(m.barBgRect, ap.colors.colLayer0);
     }
 
-    // Concave round corner decorators (cornerStyle == 0: Hug)
     if (cfg.cornerStyle == 0) {
       double rs = ap.rounding.screenRounding;
       if (!cfg.bottom) {
         double cy = m.barContentY + m.barContentH;
-        ui::drawRoundCorner(cr, 0.0, cy, rs, ui::CornerKind::TopLeft,
+        ui::drawRoundCorner(p, 0.0, cy, rs, ui::CornerKind::TopLeft,
                             ap.colors.colLayer0);
-        ui::drawRoundCorner(cr, winW - rs, cy, rs, ui::CornerKind::TopRight,
+        ui::drawRoundCorner(p, winW - rs, cy, rs, ui::CornerKind::TopRight,
                             ap.colors.colLayer0);
       } else {
         double cy = m.barContentY - rs;
-        ui::drawRoundCorner(cr, 0.0, cy, rs, ui::CornerKind::BottomLeft,
+        ui::drawRoundCorner(p, 0.0, cy, rs, ui::CornerKind::BottomLeft,
                             ap.colors.colLayer0);
-        ui::drawRoundCorner(cr, winW - rs, cy, rs, ui::CornerKind::BottomRight,
+        ui::drawRoundCorner(p, winW - rs, cy, rs, ui::CornerKind::BottomRight,
                             ap.colors.colLayer0);
       }
     }
@@ -894,36 +797,35 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
   if (m.showLeftScrollHint) {
     std::string scIcon =
         (svc.brightness.state().gamma == 100) ? "light_mode" : "wb_twilight";
-    drawScrollHint(cr, ap, 4.0, m.barContentY + m.barContentH * 0.5, scIcon,
+    drawScrollHint(p, ap, 4.0, m.barContentY + m.barContentH * 0.5, scIcon,
                    false, anim.leftAreaHover);
   }
   if (m.showRightScrollHint) {
-    drawScrollHint(cr, ap, winW - 4.0, m.barContentY + m.barContentH * 0.5,
+    drawScrollHint(p, ap, winW - 4.0, m.barContentY + m.barContentH * 0.5,
                    "volume_up", true, anim.rightAreaHover);
   }
 
   // Center group backgrounds & borderless separators
   if (m.showLeftCenterGroup) {
-    drawBarGroupBg(cr, ap, m.leftCenterGroupRect, cfg.borderless);
+    drawBarGroupBg(p, ap, m.leftCenterGroupRect, cfg.borderless);
     if (cfg.borderless && (m.showCenterGroup || m.showRightCenterGroup)) {
       drawVerticalSeparator(
-          cr, ap, m.leftCenterGroupRect.x + m.leftCenterGroupRect.w + 4.0,
+          p, ap, m.leftCenterGroupRect.x + m.leftCenterGroupRect.w + 4.0,
           m.barContentY, m.barContentH);
     }
   }
   if (m.showCenterGroup) {
-    drawBarGroupBg(cr, ap, m.workspacesGroupRect, cfg.borderless);
+    drawBarGroupBg(p, ap, m.workspacesGroupRect, cfg.borderless);
     if (cfg.borderless && m.showRightCenterGroup) {
       drawVerticalSeparator(
-          cr, ap, m.workspacesGroupRect.x + m.workspacesGroupRect.w + 4.0,
+          p, ap, m.workspacesGroupRect.x + m.workspacesGroupRect.w + 4.0,
           m.barContentY, m.barContentH);
     }
   }
   if (m.showRightCenterGroup) {
-    drawBarGroupBg(cr, ap, m.rightCenterGroupRect, cfg.borderless);
+    drawBarGroupBg(p, ap, m.rightCenterGroupRect, cfg.borderless);
   }
 
-  // --- Modular widget draw helpers ---
   const TrayItemInfo *draggedTrayPtr = nullptr;
 
   auto drawTrayItemGlyph = [&](const TrayItemInfo &item, double cx, double cy,
@@ -931,35 +833,29 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     if (alpha <= 0.01)
       return;
     if (item.useSymbolFallback && !item.fallbackSymbol.empty()) {
-      ui::drawSymbol(cr, item.fallbackSymbol, sz * 0.9,
+      ui::drawSymbol(p, item.fallbackSymbol, sz * 0.9,
                      ap.colors.colOnLayer0.withAlpha(alpha), cx, cy, 1.0);
       return;
     }
     const TrayItemInfo *live = svc.tray.findByService(item.service);
-    cairo_surface_t *surf = nullptr;
+    ltk::Image img;
     if (!item.iconName.empty()) {
-      surf = svc.icons.getTrayIconSurface(item.iconName, 20,
-                                          cfg.trayMonochromeIcons,
-                                          ap.colors.colOnLayer0,
-                                          item.iconThemePath);
+      img = svc.icons.getTrayIcon(item.iconName, 20, cfg.trayMonochromeIcons,
+                                  ap.colors.colOnLayer0, item.iconThemePath);
     }
-    if (!surf && live && live->pixmap) {
+    if (!img.valid() && live && live->pixmap.valid()) {
       std::string cacheKey =
           item.service + ":" + std::to_string(live->pixmapGen);
-      surf = svc.icons.getTrayFromRawSurface(live->pixmap, cacheKey, 20,
-                                             cfg.trayMonochromeIcons,
-                                             ap.colors.colOnLayer0);
+      img = svc.icons.getTrayFromImage(live->pixmap, cacheKey, 20,
+                                       cfg.trayMonochromeIcons,
+                                       ap.colors.colOnLayer0);
     }
-    if (surf) {
-      cairo_save(cr);
-      cairo_translate(cr, cx - sz * 0.5, cy - sz * 0.5);
-      double sc = sz / static_cast<double>(cairo_image_surface_get_width(surf));
-      cairo_scale(cr, sc, sc);
-      cairo_set_source_surface(cr, surf, 0, 0);
-      cairo_paint_with_alpha(cr, std::clamp(alpha, 0.0, 1.0));
-      cairo_restore(cr);
+    if (img.valid()) {
+      p.drawImage(img, {cx - sz * 0.5, cy - sz * 0.5, sz, sz},
+                  ltk::ImageFit::Contain, CornerRadii(0.0),
+                  std::clamp(alpha, 0.0, 1.0));
     } else {
-      ui::drawSymbol(cr, "apps", 16.0, ap.colors.colOnLayer0.withAlpha(alpha),
+      ui::drawSymbol(p, "apps", 16.0, ap.colors.colOnLayer0.withAlpha(alpha),
                      cx, cy, 0.0);
     }
   };
@@ -977,30 +873,22 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
                    Color::mix(hovBg, baseBg, anim.leftBtnHover),
                    anim.leftBtnToggled);
     if (btnCol.a > 0.001) {
-      lui::drawRoundedRect(cr, m.leftBtnRect.x, m.leftBtnRect.y,
-                           m.leftBtnRect.w, m.leftBtnRect.h,
-                           m.leftBtnRect.h * 0.5, btnCol);
+      p.fillRoundedRect(m.leftBtnRect, CornerRadii::all(m.leftBtnRect.h * 0.5),
+                        btnCol);
     }
 
     std::string symName = (cfg.topLeftIcon == "distro")
                               ? svc.sysInfo.data().distroIcon
                               : (cfg.topLeftIcon + "-symbolic");
     double iconSz = 20.0;
-    cairo_surface_t *ico = svc.icons.getTintedSymbolicAsset(
+    ltk::Image ico = svc.icons.getTintedSymbolicAsset(
         symName, static_cast<int>(iconSz * 2), ap.colors.colOnLayer0);
     double ix = m.leftBtnRect.x + (m.leftBtnRect.w - 19.5) * 0.5;
     double iy = m.leftBtnRect.y + (m.leftBtnRect.h - 19.5) * 0.5;
-    if (ico) {
-      cairo_save(cr);
-      cairo_translate(cr, ix, iy);
-      double sc =
-          19.5 / static_cast<double>(cairo_image_surface_get_width(ico));
-      cairo_scale(cr, sc, sc);
-      cairo_set_source_surface(cr, ico, 0, 0);
-      cairo_paint(cr);
-      cairo_restore(cr);
+    if (ico.valid()) {
+      p.drawImage(ico, {ix, iy, 19.5, 19.5}, ltk::ImageFit::Contain);
     } else {
-      ui::drawSymbol(cr, "auto_awesome", 19.0, ap.colors.colOnLayer0,
+      ui::drawSymbol(p, "auto_awesome", 19.0, ap.colors.colOnLayer0,
                      m.leftBtnRect.x + m.leftBtnRect.w * 0.5,
                      m.leftBtnRect.y + m.leftBtnRect.h * 0.5, 1.0);
     }
@@ -1030,7 +918,7 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     topOpts.family = ap.fontFamily.main;
     topOpts.sizePx = ap.fontSize.smaller;
     topOpts.weight = 450;
-    ui::drawUiText(cr, appLine, ap.colors.colSubtext,
+    ui::drawUiText(p, appLine, ap.colors.colSubtext,
                    Rect{m.activeWindowRect.x, cy - 14.0, m.activeWindowRect.w,
                         15.0},
                    topOpts);
@@ -1039,7 +927,7 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     botOpts.family = ap.fontFamily.main;
     botOpts.sizePx = ap.fontSize.small;
     botOpts.weight = 450;
-    ui::drawUiText(cr, titleLine, ap.colors.colOnLayer0,
+    ui::drawUiText(p, titleLine, ap.colors.colOnLayer0,
                    Rect{m.activeWindowRect.x, cy - 1.0, m.activeWindowRect.w,
                         19.0},
                    botOpts);
@@ -1049,14 +937,14 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     const auto &res = svc.resources.data();
     double rx = m.resourcesRect.x + 4.0;
     double cy = m.barContentY + m.barContentH * 0.5;
-    double numW = ui::measureUiText(cr, "100", ap.fontFamily.main,
+    double numW = ui::measureUiText(&p, "100", ap.fontFamily.main,
                                     ap.fontSize.small, 450, 100)
                       .x;
     auto drawResItem = [&](const char *icon, double pct, int warnThresh) {
       bool warn = (pct * 100.0 >= warnThresh);
       Color prim = warn ? ap.colors.colError : ap.colors.colOnSecondaryContainer;
       Color sec = Color::transparentize(prim, 0.5);
-      ui::drawClippedFilledCircularProgress(cr, rx + 10.0, cy, 20.0,
+      ui::drawClippedFilledCircularProgress(p, rx + 10.0, cy, 20.0,
                                             ap.rounding.unsharpen, pct, prim,
                                             sec, icon, ap.fontSize.normal, !warn);
       char buf[16];
@@ -1068,7 +956,7 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
       topts.weight = 450;
       topts.align = ui::Align::Center;
       topts.elideRight = false;
-      ui::drawUiText(cr, buf, ap.colors.colOnLayer1,
+      ui::drawUiText(p, buf, ap.colors.colOnLayer1,
                      Rect{rx + 22.0, m.barContentY, numW, m.barContentH}, topts);
       rx += 22.0 + numW + 6.0;
     };
@@ -1088,7 +976,7 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     Color prim = ap.colors.colOnSecondaryContainer;
     Color sec = Color::transparentize(prim, 0.5);
     ui::drawClippedFilledCircularProgress(
-        cr, m.mediaRect.x + 10.0, cy, 20.0, ap.rounding.unsharpen, prog, prim,
+        p, m.mediaRect.x + 10.0, cy, 20.0, ap.rounding.unsharpen, prog, prim,
         sec, mp.isPlaying ? "pause" : "music_note", ap.fontSize.normal, true);
 
     if (cfg.verbose) {
@@ -1102,7 +990,7 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
       topts.sizePx = ap.fontSize.small;
       topts.weight = 450;
       topts.align = ui::Align::Center;
-      ui::drawUiText(cr, title, ap.colors.colOnLayer1,
+      ui::drawUiText(p, title, ap.colors.colOnLayer1,
                      Rect{m.mediaRect.x + 24.0, m.barContentY,
                           std::max(0.0, m.mediaRect.w - 28.0), m.barContentH},
                      topts);
@@ -1123,8 +1011,7 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
                         : (!m.specialWsName.empty() ? 1.0 : 0.0);
     double wsAlpha = std::clamp(1.0 - std::pow(spFrac, 1.35), 0.0, 1.0);
 
-    auto drawRegularWorkspaces = [&](cairo_t *targetCr) {
-      // Occupied continuous pill backgrounds
+    auto drawRegularWorkspaces = [&](ltk::Painter &tp) {
       Color occCol = Color::transparentize(ap.m3.m3secondaryContainer, 0.4);
       int runStart = -1;
       for (int i = 0; i <= m.wsShown; ++i) {
@@ -1136,30 +1023,28 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
         if (!occ && runStart >= 0) {
           double rx = wx + runStart * kWsButtonW;
           double rw = (i - runStart) * kWsButtonW;
-          lui::drawRoundedRect(targetCr, rx, cy - kWsButtonW * 0.5, rw,
-                               kWsButtonW, kWsButtonW * 0.5, occCol);
+          tp.fillRoundedRect({rx, cy - kWsButtonW * 0.5, rw, kWsButtonW},
+                             CornerRadii::all(kWsButtonW * 0.5), occCol);
           runStart = -1;
         }
       }
 
-      // Active trailing indicator pill (M3E bouncy stretchy indicator)
       double indMin = std::min(anim.wsIdx1, anim.wsIdx2);
       double indMax = std::max(anim.wsIdx1, anim.wsIdx2);
       double actX = wx + indMin * kWsButtonW + kWsActiveMargin;
       double actW = (indMax - indMin) * kWsButtonW + kWsActiveSize;
-      lui::drawRoundedRect(targetCr, actX, actY, actW, kWsActiveSize,
-                           kWsActiveSize * 0.5, ap.colors.colPrimary);
+      tp.fillRoundedRect({actX, actY, actW, kWsActiveSize},
+                         CornerRadii::all(kWsActiveSize * 0.5),
+                         ap.colors.colPrimary);
 
-      // Hover / press state overlay
       if (anim.wsHoverIndex >= 0 && anim.wsHoverIndex < m.wsShown) {
         double hx = wx + anim.wsHoverIndex * kWsButtonW + kWsActiveMargin;
         double op = anim.wsPressed ? 0.16 : 0.08;
-        lui::drawRoundedRect(targetCr, hx, actY, kWsActiveSize, kWsActiveSize,
-                             kWsActiveSize * 0.5,
-                             ap.colors.colPrimary.withAlpha(op));
+        tp.fillRoundedRect({hx, actY, kWsActiveSize, kWsActiveSize},
+                           CornerRadii::all(kWsActiveSize * 0.5),
+                           ap.colors.colPrimary.withAlpha(op));
       }
 
-      // Dots or Numbers (recolored to colOnPrimary inside active pill)
       auto drawSlotMark = [&](int i, const Color &col) {
         int wsId = m.wsGroup * m.wsShown + i + 1;
         bool occ = svc.hyprland.workspaceOccupied(wsId) && wsId != fakeWs;
@@ -1185,16 +1070,13 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
           topts.weight = 450;
           topts.align = ui::Align::Center;
           topts.elideRight = false;
-          ui::drawUiText(targetCr, label, col,
+          ui::drawUiText(tp, label, col,
                          Rect{wx + i * kWsButtonW, m.barContentY, kWsButtonW,
                               m.barContentH},
                          topts);
         } else {
           double dr = kWsButtonW * 0.18 * 0.5;
-          cairo_new_path(targetCr);
-          cairo_arc(targetCr, cx, cy, dr, 0.0, 2.0 * 3.14159265359);
-          lui::setColor(targetCr, col);
-          cairo_fill(targetCr);
+          tp.fillCircle(cx, cy, dr, col);
           (void)occ;
         }
       };
@@ -1206,16 +1088,13 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
                       : ap.colors.colOnLayer1Inactive;
         drawSlotMark(i, c);
       }
-      cairo_save(targetCr);
-      lui::roundedRectPath(targetCr, actX, actY, actW, kWsActiveSize,
-                           kWsActiveSize * 0.5);
-      cairo_clip(targetCr);
-      for (int i = 0; i < m.wsShown; ++i) {
+      tp.save();
+      tp.clipRoundedRect({actX, actY, actW, kWsActiveSize},
+                         CornerRadii::all(kWsActiveSize * 0.5));
+      for (int i = 0; i < m.wsShown; ++i)
         drawSlotMark(i, ap.colors.colOnPrimary);
-      }
-      cairo_restore(targetCr);
+      tp.restore();
 
-      // App icons
       if (cfg.wsShowAppIcons) {
         double shrinkT = anim.superNumberFrac;
         double curSz =
@@ -1234,9 +1113,8 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
                               double alpha, double extraScale) {
           if (icoName.empty() || alpha <= 0.01)
             return;
-          cairo_surface_t *surf =
-              svc.icons.getWorkspaceIconSurface(icoName, pxSz, tint, colz);
-          if (!surf)
+          ltk::Image img = svc.icons.getWorkspaceIcon(icoName, pxSz, tint, colz);
+          if (!img.valid())
             return;
           double slotRight = wx + (slotIdx + 1) * kWsButtonW;
           double slotBot = cy + kWsButtonW * 0.5;
@@ -1244,26 +1122,21 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
           double off = (curSz - scSz) * 0.5;
           double drawX = slotRight - curMargin - curSz + off;
           double drawY = slotBot - curMargin - curSz + off;
-          cairo_save(targetCr);
-          cairo_translate(targetCr, drawX, drawY);
-          double sc = scSz / static_cast<double>(pxSz);
-          cairo_scale(targetCr, sc, sc);
-          cairo_set_source_surface(targetCr, surf, 0, 0);
-          cairo_paint_with_alpha(targetCr, std::clamp(alpha, 0.0, 1.0));
-          cairo_restore(targetCr);
+          tp.drawImage(img, {drawX, drawY, scSz, scSz}, ltk::ImageFit::Contain,
+                       CornerRadii(0.0), std::clamp(alpha, 0.0, 1.0));
         };
 
         for (int i = 0; i < m.wsShown; ++i) {
           if (static_cast<size_t>(i) < anim.wsIconAnims.size()) {
             const auto &wa = anim.wsIconAnims[i];
-            double p = std::clamp(wa.presence, 0.0, 1.0);
-            if (p <= 0.01)
+            double pVal = std::clamp(wa.presence, 0.0, 1.0);
+            if (pVal <= 0.01)
               continue;
             double sf = std::clamp(wa.swapFrac, 0.0, 1.0);
             if (sf < 0.999 && !wa.prevIconName.empty() &&
                 wa.prevIconName != wa.iconName) {
-              drawWsIcon(i, wa.prevIconName, p * (1.0 - sf),
-                         (0.45 + 0.55 * p) * (1.0 - 0.25 * sf));
+              drawWsIcon(i, wa.prevIconName, pVal * (1.0 - sf),
+                         (0.45 + 0.55 * pVal) * (1.0 - 0.25 * sf));
             }
             std::string curName =
                 wa.iconName.empty() ? wa.prevIconName : wa.iconName;
@@ -1275,9 +1148,9 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
             double curAlpha =
                 (sf < 0.999 && !wa.prevIconName.empty() &&
                  wa.prevIconName != wa.iconName && !wa.iconName.empty())
-                    ? p * sf
-                    : p;
-            drawWsIcon(i, curName, curAlpha, (0.45 + 0.55 * p) * popSc);
+                    ? pVal * sf
+                    : pVal;
+            drawWsIcon(i, curName, curAlpha, (0.45 + 0.55 * pVal) * popSc);
             continue;
           }
           int wsId = m.wsGroup * m.wsShown + i + 1;
@@ -1293,54 +1166,39 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     };
 
     if (spFrac <= 0.01) {
-      drawRegularWorkspaces(cr);
+      drawRegularWorkspaces(p);
     } else if (wsAlpha > 0.01) {
-      // Fast 1.0x logical resolution offscreen blur with reused thread_local buffers
       double pad = 12.0;
       double ox = m.workspacesRect.x - pad;
       double oy = m.workspacesRect.y - pad;
-      int bufW = std::max(1, static_cast<int>(std::ceil(m.workspacesRect.w + pad * 2.0)));
-      int bufH = std::max(1, static_cast<int>(std::ceil(m.workspacesRect.h + pad * 2.0)));
-      // Reuse one offscreen surface across frames: allocating a fresh surface
-      // every animation frame fragments the glibc heap (never returned to OS).
-      static cairo_surface_t *sBlurSurf = nullptr;
-      if (sBlurSurf && (cairo_image_surface_get_width(sBlurSurf) != bufW ||
-                        cairo_image_surface_get_height(sBlurSurf) != bufH)) {
-        cairo_surface_destroy(sBlurSurf);
-        sBlurSurf = nullptr;
-      }
-      if (!sBlurSurf)
-        sBlurSurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, bufW, bufH);
-      cairo_surface_t *offSurf = sBlurSurf;
-      if (offSurf && cairo_surface_status(offSurf) == CAIRO_STATUS_SUCCESS) {
-        cairo_t *offCr = cairo_create(offSurf);
-        cairo_set_operator(offCr, CAIRO_OPERATOR_CLEAR);
-        cairo_paint(offCr);
-        cairo_set_operator(offCr, CAIRO_OPERATOR_OVER);
-        cairo_translate(offCr, -ox, -oy);
-        drawRegularWorkspaces(offCr);
-        cairo_destroy(offCr);
-        blurArgb32Surface(offSurf, spFrac * 5.0);
+      int bufW =
+          std::max(1, static_cast<int>(std::ceil(m.workspacesRect.w + pad * 2.0)));
+      int bufH =
+          std::max(1, static_cast<int>(std::ceil(m.workspacesRect.h + pad * 2.0)));
+      ltk::Painter offP = ltk::Painter::createOffscreen(bufW, bufH, 1.0);
+      if (offP.valid()) {
+        offP.clear();
+        offP.translate(-ox, -oy);
+        drawRegularWorkspaces(offP);
+        ltk::Image blurred = offP.snapshotImage().blurred(spFrac * 5.0);
 
-        cairo_save(cr);
+        p.save();
         if (!cfg.borderless) {
-          lui::roundedRectPath(cr, groupClipRect.x, groupClipRect.y + 4.0,
-                               groupClipRect.w,
-                               std::max(0.0, groupClipRect.h - 8.0),
-                               ap.rounding.small);
-          cairo_clip(cr);
+          p.clipRoundedRect({groupClipRect.x, groupClipRect.y + 4.0,
+                             groupClipRect.w,
+                             std::max(0.0, groupClipRect.h - 8.0)},
+                            CornerRadii::all(ap.rounding.small));
         } else {
-          cairo_rectangle(cr, groupClipRect.x, groupClipRect.y, groupClipRect.w,
-                          groupClipRect.h);
-          cairo_clip(cr);
+          p.clipRect(groupClipRect);
         }
-        cairo_set_source_surface(cr, offSurf, ox, oy);
-        cairo_paint_with_alpha(cr, wsAlpha);
-        cairo_restore(cr);
+        p.drawImage(blurred,
+                    {ox, oy, static_cast<double>(bufW),
+                     static_cast<double>(bufH)},
+                    ltk::ImageFit::Fill, CornerRadii(0.0), wsAlpha);
+        p.restore();
       }
     }
 
-    // Special workspace pill overlay (expressive M3E spring slide + scale + crisp alpha)
     std::string spName = !m.specialWsName.empty() ? m.specialWsName
                                                   : anim.specialWsNameOverride;
     double pillSpatial =
@@ -1349,7 +1207,7 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
         (anim.specialPillAlpha >= 0.0) ? anim.specialPillAlpha : spFrac, 0.0,
         1.0);
     if (!spName.empty() && pillAlpha > 0.01) {
-      double tw = ui::measureUiText(cr, spName, ap.fontFamily.main,
+      double tw = ui::measureUiText(&p, spName, ap.fontFamily.main,
                                     kWsButtonW * 0.5, 450)
                       .x;
       double pw = tw + kWsActiveSize;
@@ -1359,33 +1217,29 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
       double psc = std::clamp(0.72 + 0.28 * pillSpatial, 0.45, 1.12);
       double dy = (1.0 - pillSpatial) * (cfg.bottom ? -4.0 : 4.0);
 
-      cairo_save(cr);
+      p.save();
       if (!cfg.borderless) {
-        lui::roundedRectPath(cr, groupClipRect.x, groupClipRect.y + 4.0,
-                             groupClipRect.w,
-                             std::max(0.0, groupClipRect.h - 8.0),
-                             ap.rounding.small);
-        cairo_clip(cr);
+        p.clipRoundedRect({groupClipRect.x, groupClipRect.y + 4.0,
+                           groupClipRect.w,
+                           std::max(0.0, groupClipRect.h - 8.0)},
+                          CornerRadii::all(ap.rounding.small));
       } else {
-        cairo_rectangle(cr, groupClipRect.x, groupClipRect.y, groupClipRect.w,
-                        groupClipRect.h);
-        cairo_clip(cr);
+        p.clipRect(groupClipRect);
       }
-      cairo_translate(cr, pcx, pcy + dy);
-      cairo_scale(cr, psc, psc);
-      cairo_translate(cr, -pcx, -pcy);
-      lui::drawRoundedRect(cr, px, actY, pw, kWsActiveSize,
-                           kWsActiveSize * 0.5,
-                           ap.colors.colPrimary.withAlpha(
-                               ap.colors.colPrimary.a * pillAlpha));
+      p.translate(pcx, pcy + dy);
+      p.scale(psc, psc);
+      p.translate(-pcx, -pcy);
+      p.fillRoundedRect({px, actY, pw, kWsActiveSize},
+                        CornerRadii::all(kWsActiveSize * 0.5),
+                        ap.colors.colPrimary.mulAlpha(pillAlpha));
       ui::UiTextOptions sopts;
       sopts.family = ap.fontFamily.main;
       sopts.sizePx = kWsButtonW * 0.5;
       sopts.align = ui::Align::Center;
       sopts.alpha = pillAlpha;
-      ui::drawUiText(cr, spName, ap.colors.colOnPrimary,
+      ui::drawUiText(p, spName, ap.colors.colOnPrimary,
                      Rect{px, actY, pw, kWsActiveSize}, sopts);
-      cairo_restore(cr);
+      p.restore();
     }
   };
 
@@ -1394,14 +1248,14 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     std::string timeStr = formatTimeFromQtPattern(nowTm, cfg.timeFormat);
     std::string dateStr = formatTimeFromQtPattern(nowTm, cfg.dateFormat);
 
-    double tw = ui::measureUiText(cr, timeStr, ap.fontFamily.main,
+    double tw = ui::measureUiText(&p, timeStr, ap.fontFamily.main,
                                   ap.fontSize.large, 450)
                     .x;
     double dw = 0.0, bw = 0.0;
     if (m.showDate) {
-      bw = ui::measureUiText(cr, "•", ap.fontFamily.main, ap.fontSize.small, 450)
+      bw = ui::measureUiText(&p, "•", ap.fontFamily.main, ap.fontSize.small, 450)
                .x;
-      dw = ui::measureUiText(cr, dateStr, ap.fontFamily.main, ap.fontSize.small,
+      dw = ui::measureUiText(&p, dateStr, ap.fontFamily.main, ap.fontSize.small,
                              450)
                .x;
     }
@@ -1413,14 +1267,14 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     topts.sizePx = ap.fontSize.large;
     topts.weight = 450;
     topts.elideRight = false;
-    ui::drawUiText(cr, timeStr, ap.colors.colOnLayer1,
+    ui::drawUiText(p, timeStr, ap.colors.colOnLayer1,
                    Rect{sx, m.barContentY, tw + 2.0, m.barContentH}, topts);
     if (m.showDate) {
       topts.sizePx = ap.fontSize.small;
-      ui::drawUiText(cr, "•", ap.colors.colOnLayer1,
+      ui::drawUiText(p, "•", ap.colors.colOnLayer1,
                      Rect{sx + tw + 4.0, m.barContentY, bw + 2.0, m.barContentH},
                      topts);
-      ui::drawUiText(cr, dateStr, ap.colors.colOnLayer1,
+      ui::drawUiText(p, dateStr, ap.colors.colOnLayer1,
                      Rect{sx + tw + 4.0 + bw + 4.0, m.barContentY, dw + 2.0,
                           m.barContentH},
                      topts);
@@ -1432,9 +1286,8 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
       const auto &[kind, br] = m.utilButtons[i];
       double hov = (i < anim.utilHovers.size()) ? anim.utilHovers[i] : 0.0;
       if (hov > 0.01) {
-        lui::drawRoundedRect(cr, br.x, br.y, br.w, br.h, br.h * 0.5,
-                             ap.colors.colLayer1Hover.withAlpha(
-                                 ap.colors.colLayer1Hover.a * hov));
+        p.fillRoundedRect(br, CornerRadii::all(br.h * 0.5),
+                          ap.colors.colLayer1Hover.mulAlpha(hov));
       }
       std::string icon;
       double fill = 0.0;
@@ -1470,7 +1323,7 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
       default:
         break;
       }
-      ui::drawSymbol(cr, icon, ap.fontSize.large, ap.colors.colOnLayer2,
+      ui::drawSymbol(p, icon, ap.fontSize.large, ap.colors.colOnLayer2,
                      br.x + br.w * 0.5, br.y + br.h * 0.5, fill);
     }
   };
@@ -1480,13 +1333,13 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
       return;
     const auto &bat = svc.battery.state();
     bool isLow = (bat.percentage <= cfg.batteryLow / 100.0);
-    Color hi =
-        (isLow && !bat.isCharging) ? ap.m3.m3error : ap.colors.colOnSecondaryContainer;
+    Color hi = (isLow && !bat.isCharging) ? ap.m3.m3error
+                                          : ap.colors.colOnSecondaryContainer;
     Color tr = Color::transparentize(hi, 0.5);
     std::string pctStr =
         std::to_string(static_cast<int>(std::round(bat.percentage * 100.0)));
     double by = m.barContentY + (m.barContentH - 18.0) * 0.5;
-    ui::drawClippedProgressBar(cr, m.batteryRect.x, by, 30.0, 18.0,
+    ui::drawClippedProgressBar(p, m.batteryRect.x, by, 30.0, 18.0,
                                bat.percentage, hi, tr, pctStr,
                                bat.isCharging && bat.percentage < 1.0,
                                ap.fontFamily.main, ap.fontFamily.iconMaterial);
@@ -1496,25 +1349,24 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     if (!m.showWeather || m.weatherGroupRect.w <= 0.0)
       return;
     if (anim.weatherHover > 0.01 && !cfg.borderless) {
-      lui::drawRoundedRect(
-          cr, m.weatherGroupRect.x, m.weatherGroupRect.y + 4.0,
-          m.weatherGroupRect.w, std::max(0.0, m.weatherGroupRect.h - 8.0),
-          ap.rounding.small,
-          ap.colors.colLayer1Hover.withAlpha(ap.colors.colLayer1Hover.a *
-                                             anim.weatherHover));
+      p.fillRoundedRect(
+          {m.weatherGroupRect.x, m.weatherGroupRect.y + 4.0,
+           m.weatherGroupRect.w, std::max(0.0, m.weatherGroupRect.h - 8.0)},
+          CornerRadii::all(ap.rounding.small),
+          ap.colors.colLayer1Hover.mulAlpha(anim.weatherHover));
     }
     const auto &wd = svc.weather.data();
     std::string sym = weatherIconForCode(wd.wCode);
     double cy = m.barContentY + m.barContentH * 0.5;
     double wx = m.weatherGroupRect.x + kBarGroupPad + 10.0;
-    ui::drawSymbol(cr, sym, ap.fontSize.large, ap.colors.colOnLayer1,
+    ui::drawSymbol(p, sym, ap.fontSize.large, ap.colors.colOnLayer1,
                    wx + ap.fontSize.large * 0.5, cy, 0.0);
     ui::UiTextOptions topts;
     topts.family = ap.fontFamily.main;
     topts.sizePx = ap.fontSize.small;
     topts.weight = 450;
     topts.elideRight = false;
-    ui::drawUiText(cr, wd.temp, ap.colors.colOnLayer1,
+    ui::drawUiText(p, wd.temp, ap.colors.colOnLayer1,
                    Rect{wx + ap.fontSize.large + 4.0, m.barContentY, 80.0,
                         m.barContentH},
                    topts);
@@ -1530,25 +1382,25 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
       double ocx = m.trayOverflowRect.x + 12.0;
       double ocy = m.trayOverflowRect.y + 12.0;
       double osc = std::max(0.1, 0.55 + 0.45 * ovRaw);
-      cairo_save(cr);
-      cairo_translate(cr, ocx, ocy);
-      cairo_scale(cr, osc, osc);
-      cairo_translate(cr, -ocx, -ocy);
+      p.save();
+      p.translate(ocx, ocy);
+      p.scale(osc, osc);
+      p.translate(-ocx, -ocy);
 
-      Color baseBg = ap.colors.colLayer1Hover.withAlpha(
-          ap.colors.colLayer1Hover.a * anim.trayOverflowHover);
+      Color baseBg = ap.colors.colLayer1Hover.mulAlpha(anim.trayOverflowHover);
       Color bg = anim.trayDragOverOverflow
                      ? ap.colors.colPrimaryContainer
                      : (anim.trayOverflowOpen ? ap.colors.colSecondaryContainer
                                               : baseBg);
       Color border = anim.trayDragOverOverflow ? ap.colors.colPrimary
                                                : Color{0, 0, 0, 0};
-      if (bg.a > 0.001 || border.a > 0.001) {
-        lui::drawRoundedRect(cr, m.trayOverflowRect.x, m.trayOverflowRect.y,
-                             m.trayOverflowRect.w, m.trayOverflowRect.h, 12.0,
-                             bg.withAlpha(bg.a * ovP),
-                             border.withAlpha(border.a * ovP),
-                             anim.trayDragOverOverflow ? 1.5 : 0.0);
+      if (bg.a > 0.001) {
+        p.fillRoundedRect(m.trayOverflowRect, CornerRadii::all(12.0),
+                          bg.mulAlpha(ovP));
+      }
+      if (border.a > 0.001 && anim.trayDragOverOverflow) {
+        p.strokeRoundedRect(m.trayOverflowRect, CornerRadii::all(12.0),
+                            border.mulAlpha(ovP), 1.5);
       }
       Color fg = anim.trayDragOverOverflow
                      ? ap.colors.colOnPrimaryContainer
@@ -1556,9 +1408,9 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
                             ? ap.colors.colOnSecondaryContainer
                             : ap.colors.colOnLayer2);
       double rot = anim.trayChevronRot + (cfg.bottom ? 3.14159265359 : 0.0);
-      ui::drawSymbol(cr, "expand_more", ap.fontSize.larger,
-                     fg.withAlpha(fg.a * ovP), ocx, ocy, 0.0, -1, rot);
-      cairo_restore(cr);
+      ui::drawSymbol(p, "expand_more", ap.fontSize.larger, fg.mulAlpha(ovP),
+                     ocx, ocy, 0.0, -1, rot);
+      p.restore();
     }
 
     for (const auto &g : anim.disappearingTray) {
@@ -1585,17 +1437,10 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
       if (isDragged) {
         draggedTrayPtr = &item;
         if (!anim.trayDragOverOverflow) {
-          cairo_save(cr);
-          double dash[2] = {3.0, 2.5};
-          cairo_set_dash(cr, dash, 2, 0.0);
-          lui::roundedRectPath(cr, tr.x - 1.0, tr.y - 1.0, tr.w + 2.0,
-                               tr.h + 2.0, 11.0);
-          lui::setColor(cr, ap.colors.colPrimary.withAlpha(0.14));
-          cairo_fill_preserve(cr);
-          lui::setColor(cr, ap.colors.colPrimary.withAlpha(0.65));
-          cairo_set_line_width(cr, 1.0);
-          cairo_stroke(cr);
-          cairo_restore(cr);
+          ui::drawDashedRoundedRect(
+              p, {tr.x - 1.0, tr.y - 1.0, tr.w + 2.0, tr.h + 2.0}, 11.0,
+              ap.colors.colPrimary.withAlpha(0.14),
+              ap.colors.colPrimary.withAlpha(0.65), 1.0, 3.0, 2.5);
         }
         continue;
       }
@@ -1611,10 +1456,9 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
         continue;
       double thov = (i < anim.trayHovers.size()) ? anim.trayHovers[i] : 0.0;
       if (thov > 0.01 && !anim.trayDragging) {
-        lui::drawRoundedRect(cr, tr.x - 3.0, tr.y - 3.0, tr.w + 6.0, tr.h + 6.0,
-                             13.0,
-                             ap.colors.colLayer1Hover.withAlpha(
-                                 ap.colors.colLayer1Hover.a * thov * ip));
+        p.fillRoundedRect({tr.x - 3.0, tr.y - 3.0, tr.w + 6.0, tr.h + 6.0},
+                          CornerRadii::all(13.0),
+                          ap.colors.colLayer1Hover.mulAlpha(thov * ip));
       }
       drawTrayItemGlyph(item, tr.x + 10.0, tr.y + 10.0,
                         20.0 * (0.55 + 0.45 * ipRaw), ip);
@@ -1624,7 +1468,7 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
         anim.trayDotPresence,
         !m.pinnedTray.empty() || !m.unpinnedTray.empty() || anim.trayDragging);
     if (dotP > 0.01) {
-      double dotW = ui::measureUiText(cr, "•", ap.fontFamily.main,
+      double dotW = ui::measureUiText(&p, "•", ap.fontFamily.main,
                                       ap.fontSize.larger, 450)
                         .x;
       double dotAnchor =
@@ -1632,7 +1476,6 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
                ? m.recordingRect.x
                : m.rightSidebarBtnRect.x) -
           5.0;
-      // Find the allocated tray rect right edge when moved to non-default zone
       for (const auto &pl : m.placements) {
         if (pl.id == "tray") {
           dotAnchor = pl.rect.x + pl.rect.w;
@@ -1646,7 +1489,7 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
       dopts.weight = 450;
       dopts.alpha = dotP;
       dopts.elideRight = false;
-      ui::drawUiText(cr, "•", ap.colors.colSubtext,
+      ui::drawUiText(p, "•", ap.colors.colSubtext,
                      Rect{dotX, m.barContentY, dotW + 2.0, m.barContentH},
                      dopts);
     }
@@ -1662,12 +1505,12 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     double rcx = m.recordingRect.x + m.recordingRect.w * 0.5;
     double rcy = m.recordingRect.y + m.recordingRect.h * 0.5;
     double rsc = std::max(0.2, 0.85 + 0.15 * recRaw);
-    cairo_save(cr);
-    cairo_translate(cr, rcx, rcy);
-    cairo_scale(cr, rsc, rsc);
-    cairo_translate(cr, -rcx, -rcy);
+    p.save();
+    p.translate(rcx, rcy);
+    p.scale(rsc, rsc);
+    p.translate(-rcx, -rcy);
     if (recP < 0.999)
-      cairo_push_group(cr);
+      p.beginLayer();
     Color bg = rs.paused ? ap.colors.colSecondaryContainer
                          : ap.colors.colErrorContainer;
     if (anim.recordingHover > 0.01) {
@@ -1677,20 +1520,17 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     }
     Color fg = rs.paused ? ap.colors.colOnSecondaryContainer
                          : ap.colors.colOnErrorContainer;
-    lui::roundedRectPath(cr, m.recordingRect.x, m.recordingRect.y,
-                         m.recordingRect.w, m.recordingRect.h,
-                         m.recordingRect.h * 0.5);
-    lui::setColor(cr, bg);
-    cairo_fill_preserve(cr);
-    cairo_clip(cr);
+    CornerRadii rrad = CornerRadii::all(m.recordingRect.h * 0.5);
+    p.fillRoundedRect(m.recordingRect, rrad, bg);
+    p.clipRoundedRect(m.recordingRect, rrad);
     double cy = m.recordingRect.y + m.recordingRect.h * 0.5;
     double ix = m.recordingRect.x + 8.0;
     if (rs.paused) {
-      ui::drawSymbol(cr, "pause", ap.fontSize.normal, fg, ix + 8.0, cy, 1.0);
+      ui::drawSymbol(p, "pause", ap.fontSize.normal, fg, ix + 8.0, cy, 1.0);
       ix += 22.0;
     } else {
-      lui::drawRoundedRect(cr, ix, cy - 4.0, 8.0, 8.0, 4.0,
-                           ap.colors.colError.withAlpha(anim.recPulseAlpha));
+      p.fillRoundedRect({ix, cy - 4.0, 8.0, 8.0}, CornerRadii::all(4.0),
+                        ap.colors.colError.withAlpha(anim.recPulseAlpha));
       ix += 14.0;
     }
     ui::UiTextOptions topts;
@@ -1700,16 +1540,14 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     topts.width = 0;
     topts.elideRight = false;
     ui::drawUiText(
-        cr, rs.formattedDuration, fg,
+        p, rs.formattedDuration, fg,
         Rect{ix, m.recordingRect.y,
              std::max(0.0, m.recordingRect.x + m.recordingRect.w - ix),
              m.recordingRect.h},
         topts);
-    if (recP < 0.999) {
-      cairo_pop_group_to_source(cr);
-      cairo_paint_with_alpha(cr, recP);
-    }
-    cairo_restore(cr);
+    if (recP < 0.999)
+      p.endLayer(recP);
+    p.restore();
   };
 
   auto drawSidebarRightBtn = [&]() {
@@ -1723,9 +1561,9 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
                    Color::mix(hovBg, baseBg, anim.rightBtnHover),
                    anim.rightBtnToggled);
     if (btnCol.a > 0.001) {
-      lui::drawRoundedRect(cr, m.rightSidebarBtnRect.x, m.rightSidebarBtnRect.y,
-                           m.rightSidebarBtnRect.w, m.rightSidebarBtnRect.h,
-                           m.rightSidebarBtnRect.h * 0.5, btnCol);
+      p.fillRoundedRect(m.rightSidebarBtnRect,
+                        CornerRadii::all(m.rightSidebarBtnRect.h * 0.5),
+                        btnCol);
     }
 
     Color fg = Color::mix(ap.m3.m3onSecondaryContainer, ap.colors.colOnLayer0,
@@ -1736,14 +1574,14 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
 
     auto drawPresenceSym = [&](const std::string &sym, double sz, double rawP,
                                bool addTrailingGap = true) {
-      double p = std::clamp(rawP, 0.0, 1.0);
-      if (p <= 0.01)
+      double pVal = std::clamp(rawP, 0.0, 1.0);
+      if (pVal <= 0.01)
         return;
-      double slotW = sz * p;
+      double slotW = sz * pVal;
       double sc = std::max(0.1, 0.55 + 0.45 * rawP);
       double cx = ix + slotW * 0.5;
-      ui::drawSymbol(cr, sym, sz * sc, fg.withAlpha(fg.a * p), cx, cy, 0.0);
-      ix += slotW + (addTrailingGap ? gap * p : 0.0);
+      ui::drawSymbol(p, sym, sz * sc, fg.mulAlpha(pVal), cx, cy, 0.0);
+      ix += slotW + (addTrailingGap ? gap * pVal : 0.0);
     };
 
     double sinkRaw =
@@ -1760,7 +1598,6 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     double badgeP = std::clamp(badgeRaw, 0.0, 1.0);
     double btRaw = effPresenceRaw(anim.bluetoothPresence,
                                   svc.bluetooth.state().available);
-    double btP = std::clamp(btRaw, 0.0, 1.0);
 
     drawPresenceSym("volume_off", ap.fontSize.larger, sinkRaw);
     drawPresenceSym("mic_off", ap.fontSize.larger, srcRaw);
@@ -1778,7 +1615,7 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
                                                           : ap.fontSize.small;
       double lw = std::max(
           16.0,
-          std::ceil(ui::measureUiText(cr, abbr, ap.fontFamily.main, fsz, 450).x) +
+          std::ceil(ui::measureUiText(&p, abbr, ap.fontFamily.main, fsz, 450).x) +
               2.0);
       if (anim.layoutAnimatedW >= 0.0)
         lw = std::max(16.0, anim.layoutAnimatedW);
@@ -1786,10 +1623,9 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
       double sfRaw = anim.layoutSwitchFrac;
       double sf = std::clamp(sfRaw, 0.0, 1.0);
       int dir = (anim.layoutSwitchDir >= 0) ? 1 : -1;
-      cairo_save(cr);
-      cairo_rectangle(cr, layoutR.x - 2.0, layoutR.y + 1.0, layoutR.w + 4.0,
-                      layoutR.h - 2.0);
-      cairo_clip(cr);
+      p.save();
+      p.clipRect({layoutR.x - 2.0, layoutR.y + 1.0, layoutR.w + 4.0,
+                  layoutR.h - 2.0});
       if (sf < 0.999 && !anim.prevLayoutAbbr.empty()) {
         double pfsz = (anim.prevLayoutAbbr.find('\n') != std::string::npos)
                           ? ap.fontSize.smallie
@@ -1802,7 +1638,7 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
         oldOpts.alpha = 1.0 - sf;
         oldOpts.elideRight = false;
         ui::drawUiText(
-            cr, anim.prevLayoutAbbr, fg,
+            p, anim.prevLayoutAbbr, fg,
             Rect{layoutR.x, layoutR.y - dir * 12.0 * sfRaw, layoutR.w,
                  layoutR.h},
             oldOpts);
@@ -1817,10 +1653,10 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
       double dy = (sf < 0.999 && !anim.prevLayoutAbbr.empty())
                       ? (dir * 12.0 * (1.0 - sfRaw))
                       : 0.0;
-      ui::drawUiText(cr, abbr, fg,
+      ui::drawUiText(p, abbr, fg,
                      Rect{layoutR.x, layoutR.y + dy, layoutR.w, layoutR.h},
                      lopts);
-      cairo_restore(cr);
+      p.restore();
       ix += lw + gap;
     }
 
@@ -1830,21 +1666,21 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
       double sc = std::max(0.1, 0.55 + 0.45 * notifRaw);
       std::string nSym = svc.notifications.silent() ? "notifications_paused"
                                                     : "notifications";
-      ui::drawSymbol(cr, nSym, sz * sc, fg.withAlpha(fg.a * notifP),
-                     ix + slotW * 0.5, cy, 0.0);
+      ui::drawSymbol(p, nSym, sz * sc, fg.mulAlpha(notifP), ix + slotW * 0.5,
+                     cy, 0.0);
       double bAlpha = badgeP * notifP;
       if (bAlpha > 0.01 && !svc.notifications.silent()) {
         if (cfg.notificationsShowUnreadCount &&
             svc.notifications.unread() > 0) {
           std::string cnt = std::to_string(svc.notifications.unread());
-          Vec2 csz = ui::measureUiText(cr, cnt, ap.fontFamily.main,
+          Vec2 csz = ui::measureUiText(&p, cnt, ap.fontFamily.main,
                                        ap.fontSize.smallest, 500, 0);
           double bd = std::max(csz.x + 4.0, csz.y) *
                       std::max(0.1, 0.55 + 0.45 * badgeRaw);
           double bx = ix + slotW - bd;
           double by = cy - sz * 0.5;
-          lui::drawRoundedRect(cr, bx, by, bd, bd, bd * 0.5,
-                               ap.colors.colOnLayer0.withAlpha(bAlpha));
+          p.fillRoundedRect({bx, by, bd, bd}, CornerRadii::all(bd * 0.5),
+                            ap.colors.colOnLayer0.withAlpha(bAlpha));
           ui::UiTextOptions copts;
           copts.family = ap.fontFamily.main;
           copts.sizePx = ap.fontSize.smallest;
@@ -1853,24 +1689,25 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
           copts.align = ui::Align::Center;
           copts.alpha = bAlpha;
           copts.elideRight = false;
-          ui::drawUiText(cr, cnt, ap.colors.colLayer0, Rect{bx, by, bd, bd},
+          ui::drawUiText(p, cnt, ap.colors.colLayer0, Rect{bx, by, bd, bd},
                          copts);
         } else {
           double dsz = 8.0 * std::max(0.1, 0.55 + 0.45 * badgeRaw);
-          lui::drawRoundedRect(
-              cr, ix + slotW - 9.0 + (8.0 - dsz) * 0.5,
-              cy - sz * 0.5 + 3.0 + (8.0 - dsz) * 0.5, dsz, dsz, dsz * 0.5,
-              ap.colors.colOnLayer0.withAlpha(bAlpha));
+          p.fillRoundedRect({ix + slotW - 9.0 + (8.0 - dsz) * 0.5,
+                             cy - sz * 0.5 + 3.0 + (8.0 - dsz) * 0.5, dsz, dsz},
+                            CornerRadii::all(dsz * 0.5),
+                            ap.colors.colOnLayer0.withAlpha(bAlpha));
         }
       }
       ix += slotW + gap * notifP;
     }
 
-    ui::drawSymbol(cr, svc.network.state().materialSymbol(), ap.fontSize.larger,
+    ui::drawSymbol(p, svc.network.state().materialSymbol(), ap.fontSize.larger,
                    fg, ix + ap.fontSize.larger * 0.5, cy, 0.0);
     ix += ap.fontSize.larger + gap;
 
-    if (btP > 0.01) {
+    if (effPresence(anim.bluetoothPresence, svc.bluetooth.state().available) >
+        0.01) {
       std::string btSym = svc.bluetooth.state().connected
                               ? "bluetooth_connected"
                               : (svc.bluetooth.state().enabled
@@ -1880,11 +1717,10 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     }
   };
 
-  // --- Dispatch all placed widgets ---
   for (const auto &pl : m.placements) {
     bool inOuter = (pl.zone == BarZone::Left || pl.zone == BarZone::Right);
     if (inOuter && isStandalonePillWidget(pl.id)) {
-      drawBarGroupBg(cr, ap, pl.rect, cfg.borderless);
+      drawBarGroupBg(p, ap, pl.rect, cfg.borderless);
     }
     if (pl.id == "sidebarLeft") {
       drawSidebarLeftBtn();
@@ -1913,16 +1749,15 @@ void renderBar(cairo_t *cr, BarServices &svc, const std::string &monitorName,
     }
   }
 
-  // Floating dragged tray icon always drawn last on top
   if (draggedTrayPtr) {
     double dx = anim.trayDragX;
     double dy = anim.trayDragY;
     double fsz = 28.0;
-    lui::drawSoftShadow(cr, dx - fsz * 0.5, dy - fsz * 0.5, fsz, fsz, 14.0,
-                        ap.colors.colShadow, 8.0, 2.0);
-    lui::drawRoundedRect(cr, dx - fsz * 0.5, dy - fsz * 0.5, fsz, fsz, 14.0,
-                         ap.colors.colSecondaryContainer, ap.colors.colPrimary,
-                         1.4);
+    Rect dr{dx - fsz * 0.5, dy - fsz * 0.5, fsz, fsz};
+    CornerRadii drad = CornerRadii::all(14.0);
+    p.drawShadow(dr, drad, ap.colors.colShadow, 8.0, 2.0);
+    p.fillRoundedRect(dr, drad, ap.colors.colSecondaryContainer);
+    p.strokeRoundedRect(dr, drad, ap.colors.colPrimary, 1.4);
     drawTrayItemGlyph(*draggedTrayPtr, dx, dy, 22.0,
                       anim.trayDragOverOverflow ? 0.72 : 1.0);
   }

@@ -3,7 +3,7 @@
 #include <logical-core/ProcessRunner.hpp>
 namespace lbar { using ProcessRunner = lcore::ProcessRunner; }
 
-#include <cairo/cairo.h>
+#include <logical-toolkit/ui/Image.hpp>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -43,8 +43,9 @@ struct TrayItemInfo {
   std::string menuPath;
   bool hasMenu = false;
   bool itemIsMenu = false;
-  cairo_surface_t *pixmap = nullptr; // owned by SysTrayService
+  ltk::Image pixmap;
   uint64_t pixmapGen = 0;
+  uint64_t pixmapHash = 0;
   // Optional fallback tint color used in synthetic snapshot fixtures
   bool useSymbolFallback = false;
   std::string fallbackSymbol;

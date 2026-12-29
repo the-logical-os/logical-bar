@@ -5,9 +5,6 @@
 #include "ui/BarPrimitives.hpp"
 #include "ui/PackageManagerView.hpp"
 
-#include <logical-ui/LogicalUI.hpp>
-
-#include <cairo/cairo.h>
 #include <string>
 #include <vector>
 
@@ -74,7 +71,7 @@ struct SidebarLeftViewState {
   std::string prevSourceLang;
   double sourceLangSwitchFrac = 1.0;
 
-  ui::TextFieldController transInput;
+  ltk::TextFieldState transInput;
   ui::PackageManagerView aiPkgView{makeLogicalAiPackageSpec()};
   bool showLangDialog = false;
   bool langDialogIsTarget = false;
@@ -92,8 +89,9 @@ struct SidebarLeftViewState {
 
 std::vector<SlTabKind> computeSidebarLeftTabs(const BarConfig &cfg);
 
-void renderSidebarLeft(cairo_t *cr, const BarServices &svc, int winW, int winH,
-                       SidebarLeftViewState &vs, uint64_t nowMs = 0);
+void renderSidebarLeft(ltk::Painter &p, const BarServices &svc, int winW,
+                       int winH, SidebarLeftViewState &vs,
+                       uint64_t nowMs = 0);
 
 SlHitZone hitTestSidebarLeft(const SidebarLeftViewState &vs, double x,
                              double y);

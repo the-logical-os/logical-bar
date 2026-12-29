@@ -1,6 +1,6 @@
 #include "services/HyprlandService.hpp"
 #include "core/Types.hpp"
-#include "services/ProcessRunner.hpp"
+#include <logical-core/ProcessRunner.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -20,17 +20,6 @@ using json = nlohmann::json;
 namespace lbar {
 
 namespace {
-std::string escapeLuaString(const std::string &s) {
-  std::string out;
-  out.reserve(s.size());
-  for (char c : s) {
-    if (c == '\\' || c == '"')
-      out.push_back('\\');
-    out.push_back(c);
-  }
-  return out;
-}
-
 std::string sendHyprCommandPath(const std::string &sockPath,
                                 const std::string &cmd) {
   if (sockPath.empty())
@@ -206,7 +195,7 @@ ParsedHyprState fetchHyprStateFromSocket(const std::string &sockPath) {
 }
 } // namespace
 
-HyprlandService::HyprlandService(ProcessRunner *runner) : runner_(runner) {}
+HyprlandService::HyprlandService(lcore::ProcessRunner *runner) : runner_(runner) {}
 
 HyprlandService::~HyprlandService() {
   *alive_ = false;
@@ -255,6 +244,17 @@ bool HyprlandService::connectEventSocket() {
   }
   eventSockFd_ = fd;
   return true;
+}
+
+std::string HyprlandService::escapeLuaString(const std::string &s) {
+  std::string out;
+  out.reserve(s.size());
+  for (char c : s) {
+    if (c == '\\' || c == '"')
+      out.push_back('\\');
+    out.push_back(c);
+  }
+  return out;
 }
 
 std::string HyprlandService::sendCommand(const std::string &cmd) const {

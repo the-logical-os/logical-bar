@@ -1,6 +1,7 @@
 #pragma once
 
-#include "services/ProcessRunner.hpp"
+#include <logical-core/ProcessRunner.hpp>
+namespace lbar { using ProcessRunner = lcore::ProcessRunner; }
 #include "services/QuickTileManifest.hpp"
 
 #include <cstdint>
@@ -98,6 +99,11 @@ public:
   void setSnapshotExtraState(const ExtraToggleState &s) { extra_ = s; }
 
   std::function<void()> onChanged;
+  std::function<void()> onToggleGameMode;
+  void setGameMode(bool on) {
+    extra_.gameMode = on;
+    notify();
+  }
   std::function<void()> onRequestCloseSidebar;
 
 private:

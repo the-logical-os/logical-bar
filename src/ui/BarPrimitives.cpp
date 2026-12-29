@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <list>
 #include <string_view>
 #include <unordered_map>
 
@@ -449,11 +450,82 @@ void HoverAnimSet::clear() {
 // Text & Symbols
 // =========================================================================
 
+namespace {
+
+struct MeasureKey {
+  std::string text;
+  std::string family;
+  int64_t sizeQ = 0;
+  int weight = 0;
+  int widthAxis = 0;
+  int scaleQ = 32;
+  bool operator==(const MeasureKey &o) const = default;
+};
+
+struct MeasureKeyHash {
+  size_t operator()(const MeasureKey &k) const noexcept {
+    size_t h = std::hash<std::string>{}(k.text);
+    h ^= std::hash<std::string>{}(k.family) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    h ^= std::hash<int64_t>{}(k.sizeQ) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    h ^= std::hash<int>{}(k.weight) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    h ^= std::hash<int>{}(k.widthAxis) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    h ^= std::hash<int>{}(k.scaleQ) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    return h;
+  }
+};
+
+constexpr size_t kMeasureCacheCap = 1024;
+std::list<std::pair<MeasureKey, Vec2>> gMeasureLru;
+std::unordered_map<MeasureKey,
+                   std::list<std::pair<MeasureKey, Vec2>>::iterator,
+                   MeasureKeyHash>
+    gMeasureCache;
+
+struct WrappedKey {
+  std::string text;
+  std::string family;
+  int64_t sizeQ = 0;
+  int64_t maxWQ = 0;
+  int weight = 0;
+  bool operator==(const WrappedKey &o) const = default;
+};
+
+struct WrappedKeyHash {
+  size_t operator()(const WrappedKey &k) const noexcept {
+    size_t h = std::hash<std::string>{}(k.text);
+    h ^= std::hash<std::string>{}(k.family) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    h ^= std::hash<int64_t>{}(k.sizeQ) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    h ^= std::hash<int64_t>{}(k.maxWQ) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    h ^= std::hash<int>{}(k.weight) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    return h;
+  }
+};
+
+std::unordered_map<WrappedKey, Vec2, WrappedKeyHash> gWrappedMeasureCache;
+
+} // namespace
+
 Vec2 measureUiText(cairo_t *cr, const std::string &text,
                    const std::string &family, double sizePx, int weight,
                    int widthAxis) {
   if (text.empty())
     return {0.0, 0.0};
+  int scaleQ = 32;
+  if (cr) {
+    cairo_matrix_t m;
+    cairo_get_matrix(cr, &m);
+    double s = std::hypot(m.xx, m.yx);
+    double q =
+        (s > 1e-4) ? std::max(1.0 / 32.0, std::round(s * 32.0) / 32.0) : 1.0;
+    scaleQ = static_cast<int>(std::llround(q * 32.0));
+  }
+  MeasureKey key{text, family,
+                 static_cast<int64_t>(std::llround(sizePx * 100.0)), weight,
+                 widthAxis, scaleQ};
+  if (auto it = gMeasureCache.find(key); it != gMeasureCache.end()) {
+    gMeasureLru.splice(gMeasureLru.begin(), gMeasureLru, it->second);
+    return it->second->second;
+  }
   cairo_t *useCr = cr ? cr : gScratchMeasure.get();
   if (!useCr)
     return {0.0, 0.0};
@@ -476,7 +548,14 @@ Vec2 measureUiText(cairo_t *cr, const std::string &text,
   int w = 0, h = 0;
   pango_layout_get_pixel_size(layout, &w, &h);
   cairo_restore(useCr);
-  return {static_cast<double>(w), static_cast<double>(h)};
+  Vec2 res{static_cast<double>(w), static_cast<double>(h)};
+  if (gMeasureCache.size() >= kMeasureCacheCap) {
+    gMeasureCache.erase(gMeasureLru.back().first);
+    gMeasureLru.pop_back();
+  }
+  gMeasureLru.emplace_front(key, res);
+  gMeasureCache.emplace(std::move(key), gMeasureLru.begin());
+  return res;
 }
 
 Vec2 measureUiTextWrapped(const std::string &text, const std::string &family,
@@ -484,29 +563,10 @@ Vec2 measureUiTextWrapped(const std::string &text, const std::string &family,
   if (text.empty())
     return {0.0, 0.0};
 
-  struct WrappedKey {
-    std::string text;
-    std::string family;
-    int64_t sizeQ;
-    int64_t maxWQ;
-    int weight;
-    bool operator==(const WrappedKey &o) const = default;
-  };
-  struct WrappedKeyHash {
-    size_t operator()(const WrappedKey &k) const noexcept {
-      size_t h = std::hash<std::string>{}(k.text);
-      h ^= std::hash<std::string>{}(k.family) + 0x9e3779b9 + (h << 6) + (h >> 2);
-      h ^= std::hash<int64_t>{}(k.sizeQ) + 0x9e3779b9 + (h << 6) + (h >> 2);
-      h ^= std::hash<int64_t>{}(k.maxWQ) + 0x9e3779b9 + (h << 6) + (h >> 2);
-      h ^= std::hash<int>{}(k.weight) + 0x9e3779b9 + (h << 6) + (h >> 2);
-      return h;
-    }
-  };
-  static std::unordered_map<WrappedKey, Vec2, WrappedKeyHash> sCache;
-
   WrappedKey key{text, family, static_cast<int64_t>(std::llround(sizePx * 100.0)),
                  static_cast<int64_t>(std::llround(maxWidth * 100.0)), weight};
-  if (auto it = sCache.find(key); it != sCache.end())
+  if (auto it = gWrappedMeasureCache.find(key);
+      it != gWrappedMeasureCache.end())
     return it->second;
 
   cairo_t *cr = gScratchMeasure.get();
@@ -531,9 +591,9 @@ Vec2 measureUiTextWrapped(const std::string &text, const std::string &family,
   int w = 0, h = 0;
   pango_layout_get_pixel_size(layout, &w, &h);
   Vec2 res{static_cast<double>(w), static_cast<double>(h)};
-  if (sCache.size() >= 512)
-    sCache.clear();
-  sCache.emplace(std::move(key), res);
+  if (gWrappedMeasureCache.size() >= 512)
+    gWrappedMeasureCache.clear();
+  gWrappedMeasureCache.emplace(std::move(key), res);
   return res;
 }
 
@@ -1340,6 +1400,9 @@ void drawDivider(cairo_t *cr, double x, double y, double len, bool vertical,
 }
 
 void clearPrimitiveCaches() {
+  gMeasureCache.clear();
+  gMeasureLru.clear();
+  gWrappedMeasureCache.clear();
   for (auto &[k, d] : gTextFontCache)
     pango_font_description_free(d);
   gTextFontCache.clear();

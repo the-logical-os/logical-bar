@@ -1,5 +1,6 @@
 #pragma once
 
+#include <logical-core/ConfigWatcher.hpp>
 #include "core/Types.hpp"
 
 #include <cstdint>
@@ -195,7 +196,7 @@ public:
   void setTranslatorLanguages(const std::string &source,
                               const std::string &target);
 
-  int inotifyFd() const { return inotifyFd_; }
+  int inotifyFd() const { return watcher_.fd(); }
   void processInotifyEvents();
   void tick(uint64_t nowMs);
   uint64_t nextWakeupMs(uint64_t nowMs) const;
@@ -228,17 +229,12 @@ private:
   std::string colorsDirPath_;
   std::string colorsFilePath_;
 
-  int inotifyFd_ = -1;
+  lcore::ConfigWatcher watcher_;
   int wdLogicalDir_ = -1;
   int wdSysConfigDir_ = -1;
   int wdColorsDir_ = -1;
 
-  bool reloadPending_ = false;
-  uint64_t reloadAtMs_ = 0;
-  bool themeReloadPending_ = false;
-  uint64_t themeReloadAtMs_ = 0;
   int themeRetryCount_ = 0;
-  uint64_t suppressReloadUntilMs_ = 0;
 };
 
 } // namespace lbar

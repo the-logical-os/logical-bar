@@ -1,3 +1,6 @@
+#include <logical-core/Paths.hpp>
+#include <logical-core/String.hpp>
+#include <logical-core/Time.hpp>
 #include "core/Types.hpp"
 
 #include <algorithm>
@@ -12,69 +15,23 @@
 
 namespace lbar {
 
-uint64_t steadyNowMs() {
-  using namespace std::chrono;
-  return static_cast<uint64_t>(
-      duration_cast<milliseconds>(steady_clock::now().time_since_epoch())
-          .count());
-}
+uint64_t steadyNowMs() { return lcore::steadyNowMs(); }
 
-double steadyNowMsF() {
-  using namespace std::chrono;
-  return duration<double, std::milli>(steady_clock::now().time_since_epoch())
-      .count();
-}
+double steadyNowMsF() { return lcore::steadyNowMsF(); }
 
-std::string homeDir() {
-  const char *h = std::getenv("HOME");
-  return (h && *h) ? std::string(h) : "/tmp";
-}
+std::string homeDir() { return lcore::homeDir(); }
 
-std::string configDir() {
-  const char *xdg = std::getenv("XDG_CONFIG_HOME");
-  if (xdg && *xdg)
-    return std::string(xdg);
-  return homeDir() + "/.config";
-}
+std::string configDir() { return lcore::configDir(); }
 
-std::string stateDir() {
-  const char *xdg = std::getenv("XDG_STATE_HOME");
-  if (xdg && *xdg)
-    return std::string(xdg);
-  return homeDir() + "/.local/state";
-}
+std::string stateDir() { return lcore::stateDir(); }
 
-std::string cacheDir() {
-  const char *xdg = std::getenv("XDG_CACHE_HOME");
-  if (xdg && *xdg)
-    return std::string(xdg);
-  return homeDir() + "/.cache";
-}
+std::string cacheDir() { return lcore::cacheDir(); }
 
-std::string runtimeDir() {
-  const char *xdg = std::getenv("XDG_RUNTIME_DIR");
-  if (xdg && *xdg)
-    return std::string(xdg);
-  return "/tmp";
-}
+std::string runtimeDir() { return lcore::runtimeDir(); }
 
-std::string trimCopy(const std::string &s) {
-  size_t b = 0;
-  while (b < s.size() && std::isspace(static_cast<unsigned char>(s[b])))
-    ++b;
-  size_t e = s.size();
-  while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1])))
-    --e;
-  return s.substr(b, e - b);
-}
+std::string trimCopy(const std::string &s) { return lcore::trimCopy(s); }
 
-std::string toLowerCopy(const std::string &s) {
-  std::string out = s;
-  for (char &c : out) {
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  }
-  return out;
-}
+std::string toLowerCopy(const std::string &s) { return lcore::toLowerCopy(s); }
 
 std::string toTitleCase(const std::string &s) {
   std::string out = s;

@@ -1,3 +1,4 @@
+#include <logical-core/Paths.hpp>
 #include "core/ConfigManager.hpp"
 
 #include <nlohmann/json.hpp>
@@ -6,8 +7,6 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
-#include <sys/inotify.h>
-#include <unistd.h>
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -23,29 +22,12 @@ ConfigManager::ConfigManager() {
   logicalConfigDirPath_ = configDir() + "/logical";
   sharedSystemFilePath_ = logicalConfigDirPath_ + "/system.json";
   userConfigFilePath_ = logicalConfigDirPath_ + "/bar.json";
-
-  std::string logicalColors = stateDir() + "/logical/colors.json";
-  std::string usrColors = stateDir() + "/user/generated/colors.json";
-  std::string qsColors = stateDir() + "/quickshell/user/generated/colors.json";
-  if (fs::exists(logicalColors)) {
-    colorsFilePath_ = logicalColors;
-  } else if (fs::exists(usrColors)) {
-    colorsFilePath_ = usrColors;
-  } else if (fs::exists(qsColors)) {
-    colorsFilePath_ = qsColors;
-  } else {
-    colorsFilePath_ = logicalColors;
-  }
+  colorsFilePath_ = lcore::detectColorsPath();
   colorsDirPath_ = fs::path(colorsFilePath_).parent_path().string();
   appearance_.applyBaselineScheme(true);
 }
 
-ConfigManager::~ConfigManager() {
-  if (inotifyFd_ >= 0) {
-    close(inotifyFd_);
-    inotifyFd_ = -1;
-  }
-}
+ConfigManager::~ConfigManager() { watcher_.close(); }
 
 bool ConfigManager::init() {
   reloadAll();
@@ -59,111 +41,51 @@ void ConfigManager::reloadAll() {
 }
 
 void ConfigManager::setupWatches() {
-  if (inotifyFd_ >= 0) {
-    close(inotifyFd_);
-    inotifyFd_ = -1;
-    wdLogicalDir_ = -1;
-    wdSysConfigDir_ = -1;
-    wdColorsDir_ = -1;
-  }
-  inotifyFd_ = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-  if (inotifyFd_ < 0)
+  wdLogicalDir_ = -1;
+  wdSysConfigDir_ = -1;
+  wdColorsDir_ = -1;
+  if (!watcher_.init())
     return;
 
   std::error_code ec;
   fs::create_directories(logicalConfigDirPath_, ec);
-  if (fs::exists(logicalConfigDirPath_)) {
-    wdLogicalDir_ = inotify_add_watch(
-        inotifyFd_, logicalConfigDirPath_.c_str(),
-        IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE);
-  }
-  if (fs::exists(LOGICAL_BAR_SYSCONF_DIR)) {
-    wdSysConfigDir_ = inotify_add_watch(
-        inotifyFd_, LOGICAL_BAR_SYSCONF_DIR,
-        IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE);
-  }
-  if (fs::exists(colorsDirPath_)) {
-    wdColorsDir_ = inotify_add_watch(
-        inotifyFd_, colorsDirPath_.c_str(),
-        IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_MODIFY);
-  }
+  wdLogicalDir_ = watcher_.addDirectory(
+      logicalConfigDirPath_, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE);
+  wdSysConfigDir_ = watcher_.addDirectory(
+      LOGICAL_BAR_SYSCONF_DIR, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE);
+  wdColorsDir_ = watcher_.addDirectory(
+      colorsDirPath_, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_MODIFY);
 }
 
 void ConfigManager::processInotifyEvents() {
-  if (inotifyFd_ < 0)
-    return;
-  alignas(struct inotify_event) char buf[4096];
   uint64_t now = steadyNowMs();
-  while (true) {
-    ssize_t len = read(inotifyFd_, buf, sizeof(buf));
-    if (len <= 0)
-      break;
-    size_t ulen = static_cast<size_t>(len);
-    for (size_t off = 0; off + sizeof(struct inotify_event) <= ulen;) {
-      auto *ev = reinterpret_cast<struct inotify_event *>(buf + off);
-      size_t step = sizeof(struct inotify_event) + ev->len;
-      if (step > ulen - off)
-        break;
-      if (ev->len > 0) {
-        size_t maxName = ev->len;
-        std::string_view name(ev->name, strnlen(ev->name, maxName));
-        if ((ev->wd == wdLogicalDir_ &&
-             (name == "bar.json" || name == "system.json")) ||
-            (ev->wd == wdSysConfigDir_ && name == "config.json")) {
-          if (now >= suppressReloadUntilMs_) {
-            reloadPending_ = true;
-            reloadAtMs_ = now + 80;
-          }
-        } else if (ev->wd == wdColorsDir_ && name == "colors.json") {
-          themeReloadPending_ = true;
-          themeReloadAtMs_ = now + 100;
-          themeRetryCount_ = 0;
-        }
-      }
-      off += step;
+  watcher_.processEvents([this, now](int wd, std::string_view name, uint32_t) {
+    if ((wd == wdLogicalDir_ && (name == "bar.json" || name == "system.json")) ||
+        (wd == wdSysConfigDir_ && name == "config.json")) {
+      watcher_.schedule("config", now, 80);
+    } else if (wd == wdColorsDir_ && name == "colors.json") {
+      watcher_.scheduleUnchecked("theme", now, 100);
+      themeRetryCount_ = 0;
     }
-  }
+  });
 }
 
 void ConfigManager::tick(uint64_t nowMs) {
-  if (reloadPending_) {
-    if (reloadAtMs_ == 0) {
-      reloadAtMs_ = nowMs + 80;
-    } else if (nowMs >= reloadAtMs_) {
-      reloadPending_ = false;
-      reloadAtMs_ = 0;
-      reloadConfig();
-      recomputeAppearance();
-      if (onConfigChanged)
-        onConfigChanged();
-    }
+  if (watcher_.takeIfReady("config", nowMs)) {
+    reloadConfig();
+    recomputeAppearance();
+    if (onConfigChanged)
+      onConfigChanged();
   }
-  if (themeReloadPending_) {
-    if (themeReloadAtMs_ == 0) {
-      themeReloadAtMs_ = nowMs + 80;
-    } else if (nowMs >= themeReloadAtMs_) {
-      themeReloadPending_ = false;
-      themeReloadAtMs_ = 0;
-      reloadTheme();
-      if (onThemeChanged)
-        onThemeChanged();
-    }
+  if (watcher_.takeIfReady("theme", nowMs)) {
+    reloadTheme();
+    if (onThemeChanged)
+      onThemeChanged();
   }
 }
 
 uint64_t ConfigManager::nextWakeupMs(uint64_t nowMs) const {
-  uint64_t best = std::numeric_limits<uint64_t>::max();
-  auto consider = [&](bool pending, uint64_t at) {
-    if (!pending)
-      return;
-    if (at == 0 || at <= nowMs)
-      best = 0;
-    else
-      best = std::min(best, at - nowMs);
-  };
-  consider(reloadPending_, reloadAtMs_);
-  consider(themeReloadPending_, themeReloadAtMs_);
-  return best;
+  return watcher_.nextWakeupMs(nowMs);
 }
 
 void ConfigManager::recomputeAppearance(double vibrancy) {
@@ -593,79 +515,16 @@ void ConfigManager::applyConfigJsonFile(const std::string &path) {
 void ConfigManager::updateThemeColor(const std::string &k,
                                      const std::string &hex) {
   Color c = Color::fromHex(hex);
-  auto &m = appearance_.m3;
-  if (k == "background")
-    m.m3background = c;
-  else if (k == "on_background")
-    m.m3onBackground = c;
-  else if (k == "surface")
-    m.m3surface = c;
-  else if (k == "surface_dim")
+  if (lui::applyMaterialColor(appearance_.m3, k, c))
+    return;
+  if (k == "surface_dim")
     appearance_.extra.m3surfaceDim = c;
-  else if (k == "surface_bright")
-    m.m3surfaceBright = c;
-  else if (k == "surface_container_lowest")
-    m.m3surfaceContainerLowest = c;
-  else if (k == "surface_container_low")
-    m.m3surfaceContainerLow = c;
-  else if (k == "surface_container")
-    m.m3surfaceContainer = c;
-  else if (k == "surface_container_high")
-    m.m3surfaceContainerHigh = c;
-  else if (k == "surface_container_highest")
-    m.m3surfaceContainerHighest = c;
-  else if (k == "on_surface")
-    m.m3onSurface = c;
   else if (k == "surface_variant")
     appearance_.extra.m3surfaceVariant = c;
-  else if (k == "on_surface_variant")
-    m.m3onSurfaceVariant = c;
-  else if (k == "inverse_surface")
-    m.m3inverseSurface = c;
-  else if (k == "inverse_on_surface")
-    m.m3inverseOnSurface = c;
-  else if (k == "outline")
-    m.m3outline = c;
-  else if (k == "outline_variant")
-    m.m3outlineVariant = c;
-  else if (k == "shadow")
-    m.m3shadow = c;
   else if (k == "scrim")
     appearance_.extra.m3scrim = c;
   else if (k == "surface_tint")
     appearance_.extra.m3surfaceTint = c;
-  else if (k == "primary")
-    m.m3primary = c;
-  else if (k == "on_primary")
-    m.m3onPrimary = c;
-  else if (k == "primary_container")
-    m.m3primaryContainer = c;
-  else if (k == "on_primary_container")
-    m.m3onPrimaryContainer = c;
-  else if (k == "secondary")
-    m.m3secondary = c;
-  else if (k == "on_secondary")
-    m.m3onSecondary = c;
-  else if (k == "secondary_container")
-    m.m3secondaryContainer = c;
-  else if (k == "on_secondary_container")
-    m.m3onSecondaryContainer = c;
-  else if (k == "tertiary")
-    m.m3tertiary = c;
-  else if (k == "on_tertiary")
-    m.m3onTertiary = c;
-  else if (k == "tertiary_container")
-    m.m3tertiaryContainer = c;
-  else if (k == "on_tertiary_container")
-    m.m3onTertiaryContainer = c;
-  else if (k == "error")
-    m.m3error = c;
-  else if (k == "on_error")
-    m.m3onError = c;
-  else if (k == "error_container")
-    m.m3errorContainer = c;
-  else if (k == "on_error_container")
-    m.m3onErrorContainer = c;
 }
 
 void ConfigManager::reloadTheme() {
@@ -699,8 +558,7 @@ void ConfigManager::reloadTheme() {
   if (!parsed) {
     if (themeRetryCount_ < 5) {
       ++themeRetryCount_;
-      themeReloadPending_ = true;
-      themeReloadAtMs_ = steadyNowMs() + 120;
+      watcher_.scheduleUnchecked("theme", steadyNowMs(), 120);
     }
     return;
   }
@@ -734,23 +592,8 @@ void ConfigManager::patchJsonFile(const std::function<void(void *)> &patcher) {
     }
   }
   patcher(&j);
-  std::error_code ec;
-  fs::create_directories(logicalConfigDirPath_, ec);
-  std::string tmpPath = userConfigFilePath_ + ".lbar.tmp";
-  suppressReloadUntilMs_ = steadyNowMs() + 350;
-  {
-    std::ofstream out(tmpPath);
-    if (!out.is_open())
-      return;
-    out << j.dump(4) << "\n";
-    out.flush();
-    if (!out.good()) {
-      out.close();
-      fs::remove(tmpPath, ec);
-      return;
-    }
-  }
-  fs::rename(tmpPath, userConfigFilePath_, ec);
+  watcher_.suppress("config", steadyNowMs() + 350);
+  lcore::atomicWriteFile(userConfigFilePath_, j.dump(4) + "\n", 0644);
 }
 
 void ConfigManager::setPinnedTrayItems(const std::vector<std::string> &items) {

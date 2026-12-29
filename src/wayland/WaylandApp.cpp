@@ -1,6 +1,7 @@
 #include "wayland/WaylandApp.hpp"
 
-#include "services/ProcessRunner.hpp"
+#include <logical-core/Clipboard.hpp>
+#include <logical-core/ProcessRunner.hpp>
 
 #include "cursor-shape-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
@@ -1577,20 +1578,11 @@ void WaylandApp::onKeyboardRepeatInfo(int32_t rate, int32_t delay) {
 }
 
 void WaylandApp::setClipboardText(const std::string &text) {
-  ProcessRunner::spawnDetachedWithStdin({"wl-copy"}, text);
+  lcore::setClipboardText(text);
 }
 
 std::string WaylandApp::getClipboardText() {
-  FILE *p = popen("wl-paste --no-newline 2>/dev/null", "r");
-  if (!p)
-    return "";
-  std::string out;
-  char buf[1024];
-  while (size_t n = fread(buf, 1, sizeof(buf), p)) {
-    out.append(buf, n);
-  }
-  pclose(p);
-  return out;
+  return lcore::getClipboardText();
 }
 
 } // namespace lbar

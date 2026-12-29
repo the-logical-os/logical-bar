@@ -2,8 +2,11 @@
 #include "bar/BarState.hpp"
 #include "bar/BarWindow.hpp"
 #include "bar/BarWindowRender.hpp"
-#include "core/IpcServer.hpp"
+#include <logical-core/Clipboard.hpp>
+#include <logical-core/IpcServer.hpp>
+#include <logical-ui/LogicalUI.hpp>
 #include "media/MediaControls.hpp"
+#include "services/GameModeService.hpp"
 #include "osd/OnScreenDisplay.hpp"
 #include "session/SessionScreen.hpp"
 #include "sidebar_left/SidebarLeft.hpp"
@@ -53,12 +56,22 @@ int main(int argc, char **argv) {
   }
 
   if (!ipcCmd.empty() && !daemonMode) {
-    return lbar::IpcServer::sendCommand(ipcCmd) ? 0 : 1;
+    if (lcore::IpcServer::sendCommand("logical-bar", ipcCmd))
+      return 0;
+    return 1;
   }
 
-  std::signal(SIGINT, handleSignal);
-  std::signal(SIGTERM, handleSignal);
+  struct sigaction sa {};
+  sa.sa_handler = handleSignal;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = 0; // Interrupt poll() cleanly without SA_RESTART
+  sigaction(SIGINT, &sa, nullptr);
+  sigaction(SIGTERM, &sa, nullptr);
   std::signal(SIGPIPE, SIG_IGN);
+
+  lui::TextFieldController::setDefaultClipboard(
+      [](const std::string &s) { lcore::setClipboardText(s); },
+      []() { return lcore::getClipboardText(); });
 
   lbar::WaylandApp wl;
   if (!wl.init()) {
@@ -69,8 +82,9 @@ int main(int argc, char **argv) {
   lbar::BarServices svc;
   svc.initAll();
 
-  lbar::IpcServer ipc;
+  lcore::IpcServer ipc("logical-bar", {.allowSubscribe = true});
   ipc.start();
+
 
   lbar::bar::BarPopups popups(wl, svc);
   lbar::osd::OnScreenDisplay osd(wl, svc);
@@ -78,6 +92,33 @@ int main(int argc, char **argv) {
   lbar::media::MediaControls mediaControls(wl, svc);
   lbar::sl::SidebarLeft sidebarLeft(wl, svc);
   lbar::sr::SidebarRight sidebarRight(wl, svc);
+
+  // Game Mode: state is pushed to IPC subscribers as "gamemode 0|1".
+  lbar::GameModeService gameMode;
+  auto gmLine = [&]() {
+    return std::string("gamemode ") + (gameMode.active() ? "1" : "0");
+  };
+  ipc.onSubscribe = gmLine;
+  gameMode.onChanged = [&](bool a) {
+    if (a) {
+      // Drop overlays/popups so nothing sits above fullscreen (direct_scanout).
+      popups.hideImmediate();
+      osd.hideImmediate();
+      sessionScreen.close();
+      mediaControls.close();
+      sidebarLeft.close();
+      sidebarRight.close();
+    }
+    lui::setSnapAnimations(a); // all transitions snap while active
+    svc.quickToggles.setGameMode(a);
+    ipc.broadcast(gmLine());
+    if (!a)
+      svc.onAnyChanged(); // single clean redraw with fresh state
+  };
+  svc.quickToggles.onToggleGameMode = [&]() {
+    gameMode.setManual(!gameMode.active());
+  };
+  gameMode.init(&svc.hyprland);
   std::vector<std::unique_ptr<lbar::bar::BarWindow>> bars;
 
   auto redrawBars = [&]() {
@@ -205,6 +246,12 @@ int main(int argc, char **argv) {
     } else if (cmd == "bar close") {
       svc.state.barOpen = false;
       applyBarVisibility();
+    } else if (cmd == "gamemode on" || cmd == "gamemode off" ||
+               cmd == "gamemode toggle") {
+      gameMode.setManual(cmd == "gamemode toggle" ? !gameMode.active()
+                                                  : cmd == "gamemode on");
+    } else if (cmd == "gamemode auto on" || cmd == "gamemode auto off") {
+      gameMode.setAuto(cmd == "gamemode auto on"); // for gamemode.ini hooks
     } else if (cmd == "reload") {
       svc.cfg.reloadAll();
       svc.quickToggles.reloadManifests();
@@ -257,7 +304,8 @@ int main(int argc, char **argv) {
     double nowF = lbar::steadyNowMsF();
     uint64_t now = static_cast<uint64_t>(nowF);
     wl.tick(now);
-    svc.tickAll(now);
+    if (!gameMode.active()) // Game Mode: no polling/timers, IPC stays alive
+      svc.tickAll(now);
     popups.tick(now);
     osd.tick(now);
     sessionScreen.tick(now);
@@ -273,7 +321,10 @@ int main(int argc, char **argv) {
     wl.flushDirtySurfaces();
 
     wl.prepareDispatch();
-    uint64_t nextMs = std::min(wl.nextWakeupMs(now), svc.nextWakeupMs(now));
+    uint64_t nextMs = std::min(wl.nextWakeupMs(now),
+                               gameMode.active()
+                                   ? std::numeric_limits<uint64_t>::max()
+                                   : svc.nextWakeupMs(now));
     nextMs = std::min(nextMs, popups.nextWakeupMs(now));
     nextMs = std::min(nextMs, osd.nextWakeupMs(now));
     nextMs = std::min(nextMs, sessionScreen.nextWakeupMs(now));
@@ -290,7 +341,6 @@ int main(int argc, char **argv) {
 
     fds.clear();
     int wlFd = wl.displayFd();
-    int ipcFd = ipc.fd();
     int cfgFd = svc.cfg.inotifyFd();
     int hyprFd = svc.hyprland.eventFd();
     int todoFd = svc.todo.inotifyFd();
@@ -301,7 +351,8 @@ int main(int argc, char **argv) {
     int pkgFd = svc.packages.wakeupFd();
     int trayFd = svc.tray.busFd();
     int mprisFd = svc.mpris.busFd();
-    int specFd = svc.spectrum.fd();
+    int specFd = gameMode.active() ? -1 : svc.spectrum.fd();
+    int gmFd = gameMode.busFd();
     int qtFd = svc.quickToggles.inotifyFd();
 
     auto addFd = [&](int fd) {
@@ -309,7 +360,9 @@ int main(int argc, char **argv) {
         fds.push_back({fd, POLLIN, 0});
     };
     addFd(wlFd);
-    addFd(ipcFd);
+    size_t ipcPollStart = fds.size();
+    ipc.appendPollFds(fds);
+    size_t ipcPollEnd = fds.size();
     addFd(cfgFd);
     addFd(hyprFd);
     addFd(todoFd);
@@ -322,6 +375,7 @@ int main(int argc, char **argv) {
     addFd(mprisFd);
     addFd(specFd);
     addFd(qtFd);
+    addFd(gmFd);
 
     int ret = poll(fds.data(), fds.size(), timeoutMs);
     if (ret < 0) {
@@ -329,7 +383,14 @@ int main(int argc, char **argv) {
       continue;
     }
     bool wlReady = false;
-    for (const auto &p : fds) {
+    bool ipcReady = false;
+    for (size_t i = 0; i < fds.size(); ++i) {
+      const auto &p = fds[i];
+      if (i >= ipcPollStart && i < ipcPollEnd) {
+        if (p.revents & (POLLIN | POLLERR | POLLHUP))
+          ipcReady = true;
+        continue;
+      }
       if (p.fd == wlFd) {
         if (p.revents & POLLIN)
           wlReady = true;
@@ -346,8 +407,8 @@ int main(int argc, char **argv) {
           svc.spectrum.processEvents();
         else if (p.fd == hyprFd)
           svc.hyprland.processEvents();
-        else if (p.fd == ipcFd)
-          ipc.processEvents();
+        else if (p.fd == gmFd)
+          gameMode.processBusEvents();
         else if (p.revents & POLLIN) {
           if (p.fd == cfgFd)
             svc.cfg.processInotifyEvents();
@@ -366,6 +427,8 @@ int main(int argc, char **argv) {
         }
       }
     }
+    if (ipcReady)
+      ipc.processEvents();
     if (wlReady)
       wl.dispatchEvents();
     else
@@ -380,6 +443,7 @@ int main(int argc, char **argv) {
   sidebarRight.close();
   bars.clear();
   popups.hideImmediate();
+  gameMode.shutdown(); // restore Hyprland options
   ipc.stop();
   svc.icons.clearCaches();
   lbar::ui::clearPrimitiveCaches();

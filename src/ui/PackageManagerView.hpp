@@ -2,8 +2,9 @@
 
 #include "core/Types.hpp"
 #include "ui/BarPrimitives.hpp"
-#include "ui/TextFieldController.hpp"
 #include "wayland/WaylandApp.hpp"
+
+#include <logical-ui/LogicalUI.hpp>
 
 #include <logical-pkg/LogicalPkg.hpp>
 
@@ -14,6 +15,8 @@
 #include <vector>
 
 namespace lbar::ui {
+
+using lui::TextFieldController;
 
 struct PackageCardSpec {
   std::string packageName;

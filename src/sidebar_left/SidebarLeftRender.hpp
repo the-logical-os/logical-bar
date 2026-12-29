@@ -4,7 +4,8 @@
 #include "core/Types.hpp"
 #include "ui/BarPrimitives.hpp"
 #include "ui/PackageManagerView.hpp"
-#include "ui/TextFieldController.hpp"
+
+#include <logical-ui/LogicalUI.hpp>
 
 #include <cairo/cairo.h>
 #include <string>

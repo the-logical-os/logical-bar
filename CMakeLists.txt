@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(logical-bar LANGUAGES C CXX)
+project(logical-bar VERSION 3.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,45 +35,19 @@ pkg_check_modules(LIBRSVG REQUIRED IMPORTED_TARGET librsvg-2.0)
 pkg_check_modules(GDK_PIXBUF REQUIRED IMPORTED_TARGET gdk-pixbuf-2.0)
 pkg_check_modules(LIBPNG REQUIRED IMPORTED_TARGET libpng)
 
-find_package(logical-ui 1 CONFIG QUIET)
-if(NOT TARGET logical-ui::logical-ui)
-    pkg_check_modules(LOGICAL_UI REQUIRED IMPORTED_TARGET logical-ui>=1.0)
-    add_library(logical-ui::logical-ui ALIAS PkgConfig::LOGICAL_UI)
+option(LOGICAL_USE_INSTALLED_DEPS "Prefer installed logical-* packages over sibling source trees" OFF)
+if(NOT TARGET logical-toolkit::core)
+    if(NOT LOGICAL_USE_INSTALLED_DEPS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../logical-toolkit/CMakeLists.txt")
+        add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../logical-toolkit"
+                         "${CMAKE_CURRENT_BINARY_DIR}/_deps/logical-toolkit"
+                         EXCLUDE_FROM_ALL)
+    else()
+        find_package(logical-toolkit 3 CONFIG REQUIRED)
+    endif()
 endif()
 
-find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
-
-set(PROTO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/protocols")
 set(GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${GEN_DIR}")
-
-function(add_wayland_protocol XML_NAME)
-    set(XML_PATH "${PROTO_DIR}/${XML_NAME}.xml")
-    if(NOT EXISTS "${XML_PATH}")
-        if(NOT WAYLAND_PROTOCOLS_DIR)
-            find_package(PkgConfig REQUIRED)
-            pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
-        endif()
-        file(GLOB _SYS_XML "${WAYLAND_PROTOCOLS_DIR}/*/*/${XML_NAME}.xml")
-        if(NOT _SYS_XML)
-            message(FATAL_ERROR "Wayland protocol ${XML_NAME}.xml not found in ${PROTO_DIR} or ${WAYLAND_PROTOCOLS_DIR}")
-        endif()
-        list(GET _SYS_XML 0 XML_PATH)
-    endif()
-    set(HEADER_OUT "${GEN_DIR}/${XML_NAME}-client-protocol.h")
-    set(CODE_OUT "${GEN_DIR}/${XML_NAME}-protocol.c")
-    add_custom_command(
-        OUTPUT "${HEADER_OUT}" "${CODE_OUT}"
-        COMMAND "${WAYLAND_SCANNER}" client-header "${XML_PATH}" "${HEADER_OUT}"
-        COMMAND "${WAYLAND_SCANNER}" private-code "${XML_PATH}" "${CODE_OUT}"
-        DEPENDS "${XML_PATH}"
-        COMMENT "Generating Wayland protocol ${XML_NAME}"
-    )
-    list(APPEND PROTO_SRCS "${CODE_OUT}")
-    list(APPEND PROTO_HDRS "${HEADER_OUT}")
-    set(PROTO_SRCS "${PROTO_SRCS}" PARENT_SCOPE)
-    set(PROTO_HDRS "${PROTO_HDRS}" PARENT_SCOPE)
-endfunction()
 
 add_wayland_protocol(xdg-shell)
 add_wayland_protocol(wlr-layer-shell-unstable-v1)
@@ -84,10 +58,9 @@ add_wayland_protocol(xdg-output-unstable-v1)
 add_wayland_protocol(viewporter)
 add_wayland_protocol(fractional-scale-v1)
 
-add_subdirectory(libs/logical-pkg)
-if(LBAR_SANITIZE_FLAGS)
-    target_compile_options(logical_pkg PRIVATE ${LBAR_SANITIZE_FLAGS})
-    target_link_options(logical_pkg PUBLIC ${LBAR_SANITIZE_FLAGS})
+if(LBAR_SANITIZE_FLAGS AND TARGET logical-toolkit-pkg)
+    target_compile_options(logical-toolkit-pkg PRIVATE ${LBAR_SANITIZE_FLAGS})
+    target_link_options(logical-toolkit-pkg PUBLIC ${LBAR_SANITIZE_FLAGS})
 endif()
 
 add_library(logical_bar_core STATIC
@@ -95,12 +68,9 @@ add_library(logical_bar_core STATIC
     ${PROTO_HDRS}
     src/core/Types.cpp
     src/core/ConfigManager.cpp
-    src/core/IpcServer.cpp
     src/wayland/WaylandApp.cpp
     src/ui/BarPrimitives.cpp
-    src/ui/TextFieldController.cpp
     src/ui/PackageManagerView.cpp
-    src/services/ProcessRunner.cpp
     src/services/SystemInfoService.cpp
     src/services/ResourceUsageService.cpp
     src/services/TodoService.cpp
@@ -112,6 +82,7 @@ add_library(logical_bar_core STATIC
     src/services/AudioSpectrumService.cpp
     src/services/BrightnessService.cpp
     src/services/MprisService.cpp
+    src/services/GameModeService.cpp
     src/services/BatteryService.cpp
     src/services/NetworkService.cpp
     src/services/BluetoothService.cpp
@@ -130,6 +101,9 @@ add_library(logical_bar_core STATIC
     src/media/MediaControls.cpp
     src/session/SessionScreen.cpp
     src/sidebar_right/SidebarRightRender.cpp
+    src/sidebar_right/SidebarRightNotifications.cpp
+    src/sidebar_right/SidebarRightBottom.cpp
+    src/sidebar_right/SidebarRightDialogs.cpp
     src/sidebar_right/SidebarRight.cpp
     src/sidebar_left/SidebarLeftRender.cpp
     src/sidebar_left/SidebarLeft.cpp
@@ -156,8 +130,9 @@ if(LBAR_SANITIZE_FLAGS)
 endif()
 
 target_link_libraries(logical_bar_core PUBLIC
-    logical-ui::logical-ui
-    logical-pkg::logical-pkg
+    logical-toolkit::core
+    logical-toolkit::ui
+    logical-toolkit::pkg
     PkgConfig::WAYLAND_CLIENT
     PkgConfig::XKBCOMMON
     PkgConfig::LIBSYSTEMD

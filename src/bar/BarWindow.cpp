@@ -1,5 +1,5 @@
 #include "bar/BarWindow.hpp"
-#include "services/ProcessRunner.hpp"
+#include <logical-core/ProcessRunner.hpp>
 #include "wayland/WlrLayerShellProtocol.hpp"
 
 #include <algorithm>
@@ -1053,13 +1053,13 @@ void BarWindow::handleButton(uint32_t button, bool pressed, double x,
     break;
   case BarHitKind::UtilScreenSnip:
     if (button == BTN_LEFT) {
-      ProcessRunner::spawnDetached({"qs", "-c", "logical-snip", "ipc", "call",
+      lcore::ProcessRunner::spawnDetached({"qs", "-c", "logical-snip", "ipc", "call",
                                     "region", "screenshot"});
     }
     break;
   case BarHitKind::UtilColorPicker:
     if (button == BTN_LEFT)
-      ProcessRunner::spawnDetached({"hyprpicker", "-a"});
+      lcore::ProcessRunner::spawnDetached({"hyprpicker", "-a"});
     break;
   case BarHitKind::UtilKeyboard:
     if (button == BTN_LEFT)
@@ -1077,7 +1077,7 @@ void BarWindow::handleButton(uint32_t button, bool pressed, double x,
       if (svc_.cfg.onThemeChanged)
         svc_.cfg.onThemeChanged();
       std::string mode = nextDark ? "dark" : "light";
-      ProcessRunner::spawnDetached(
+      lcore::ProcessRunner::spawnDetached(
           {configDir() + "/quickshell/ii/scripts/colors/switchwall.sh",
            "--mode", mode, "--noswitch"});
       surface_.requestFrame();
@@ -1086,7 +1086,7 @@ void BarWindow::handleButton(uint32_t button, bool pressed, double x,
   case BarHitKind::UtilPowerProfile:
     if (button == BTN_LEFT) {
       std::string p = svc_.state.cyclePowerProfile();
-      ProcessRunner::spawnDetached({"powerprofilesctl", "set", p});
+      lcore::ProcessRunner::spawnDetached({"powerprofilesctl", "set", p});
       surface_.requestFrame();
     }
     break;

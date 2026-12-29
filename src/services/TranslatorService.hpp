@@ -1,7 +1,8 @@
 #pragma once
 
 #include "core/ConfigManager.hpp"
-#include "services/ProcessRunner.hpp"
+#include <logical-core/ProcessRunner.hpp>
+namespace lbar { using ProcessRunner = lcore::ProcessRunner; }
 
 #include <cstdint>
 #include <functional>

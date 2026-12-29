@@ -19,10 +19,38 @@
           "style": "chips",
           "label": "Bar position",
           "options": [
-            { "label": "Top", "icon": "arrow_upward", "sets": { "bar.bottom": false, "bar.vertical": false } },
-            { "label": "Left", "icon": "arrow_back", "sets": { "bar.bottom": false, "bar.vertical": true } },
-            { "label": "Bottom", "icon": "arrow_downward", "sets": { "bar.bottom": true, "bar.vertical": false } },
-            { "label": "Right", "icon": "arrow_forward", "sets": { "bar.bottom": true, "bar.vertical": true } }
+            {
+              "label": "Top",
+              "icon": "arrow_upward",
+              "sets": {
+                "bar.bottom": false,
+                "bar.vertical": false
+              }
+            },
+            {
+              "label": "Left",
+              "icon": "arrow_back",
+              "sets": {
+                "bar.bottom": false,
+                "bar.vertical": true
+              }
+            },
+            {
+              "label": "Bottom",
+              "icon": "arrow_downward",
+              "sets": {
+                "bar.bottom": true,
+                "bar.vertical": false
+              }
+            },
+            {
+              "label": "Right",
+              "icon": "arrow_forward",
+              "sets": {
+                "bar.bottom": true,
+                "bar.vertical": true
+              }
+            }
           ]
         },
         {
@@ -35,9 +63,21 @@
               "label": "Corner style",
               "default": 0,
               "options": [
-                { "label": "Hug", "icon": "line_curve", "value": 0 },
-                { "label": "Float", "icon": "page_header", "value": 1 },
-                { "label": "Rect", "icon": "toolbar", "value": 2 }
+                {
+                  "label": "Flush",
+                  "icon": "line_curve",
+                  "value": 0
+                },
+                {
+                  "label": "Float",
+                  "icon": "page_header",
+                  "value": 1
+                },
+                {
+                  "label": "Square",
+                  "icon": "toolbar",
+                  "value": 2
+                }
               ]
             },
             {
@@ -47,51 +87,69 @@
               "label": "Group style",
               "default": false,
               "options": [
-                { "label": "Pills", "icon": "location_chip", "value": false },
-                { "label": "Line-separated", "icon": "split_scene", "value": true }
-              ]
+                {
+                  "label": "Pills",
+                  "icon": "location_chip",
+                  "value": false
+                },
+                {
+                  "label": "Line-separated",
+                  "icon": "split_scene",
+                  "value": true
+                }
+              ],
+              "tooltip": "Whether bar modules are drawn in separate groups or joined together."
             }
           ]
         },
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "bar.autoHide.enable", "label": "Auto-hide bar", "default": false },
-            { "type": "toggle", "key": "bar.hideWhenFullscreen", "label": "Hide when fullscreen", "default": true }
+            {
+              "type": "toggle",
+              "key": "bar.autoHide.enable",
+              "label": "Auto-hide bar",
+              "default": false,
+              "tooltip": "Hides the bar until you move the pointer to the screen edge."
+            },
+            {
+              "type": "toggle",
+              "key": "bar.hideWhenFullscreen",
+              "label": "Hide when fullscreen",
+              "default": true
+            }
           ]
         },
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "bar.showBackground", "label": "Show background", "default": true },
-            { "type": "toggle", "key": "bar.floatStyleShadow", "label": "Float shadow", "default": true }
+            {
+              "type": "toggle",
+              "key": "bar.showBackground",
+              "label": "Show background",
+              "default": true
+            },
+            {
+              "type": "toggle",
+              "key": "bar.floatStyleShadow",
+              "label": "Float shadow",
+              "default": true,
+              "tooltip": "Adds a soft shadow under a floating bar."
+            }
           ]
         },
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "bar.verbose", "label": "Verbose modules", "default": true },
-            { "type": "toggle", "key": "bar.autoHide.pushWindows", "label": "Push windows on auto-hide", "default": false, "visibleWhen": "bar.autoHide.enable" }
+            {
+              "type": "toggle",
+              "key": "bar.autoHide.pushWindows",
+              "label": "Push windows on auto-hide",
+              "default": false,
+              "enabledWhen": "bar.autoHide.enable",
+              "tooltip": "Moves open windows out of the way when the bar slides in, instead of covering them."
+            }
           ]
-        },
-        {
-          "type": "stepper",
-          "key": "bar.autoHide.hoverRegionWidth",
-          "label": "Auto-hide hover edge",
-          "min": 1,
-          "max": 24,
-          "step": 1,
-          "integer": true,
-          "unit": "px",
-          "default": 2,
-          "visibleWhen": "bar.autoHide.enable"
-        },
-        {
-          "type": "input",
-          "key": "bar.topLeftIcon",
-          "label": "Top-left icon",
-          "placeholder": "spark",
-          "default": "spark"
         }
       ]
     },
@@ -106,22 +164,46 @@
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "bar.workspaces.alwaysShowNumbers", "label": "Always show numbers", "default": false },
-            { "type": "toggle", "key": "bar.workspaces.showAppIcons", "label": "Show app icons", "default": true }
+            {
+              "type": "toggle",
+              "key": "bar.workspaces.alwaysShowNumbers",
+              "label": "Always show numbers",
+              "default": false,
+              "tooltip": "Shows workspace numbers all the time, not only while holding Super."
+            },
+            {
+              "type": "toggle",
+              "key": "bar.workspaces.showAppIcons",
+              "label": "Show app icons",
+              "default": true
+            }
           ]
         },
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "bar.workspaces.monochromeIcons", "label": "Tint app icons", "default": true },
-            { "type": "toggle", "key": "bar.workspaces.useNerdFont", "label": "Use Nerd font", "default": false }
+            {
+              "type": "toggle",
+              "key": "bar.workspaces.monochromeIcons",
+              "label": "Tint app icons",
+              "default": true,
+              "tooltip": "Draws app icons in a single color to match the theme."
+            }
           ]
         },
         {
           "type": "row",
           "items": [
-            { "type": "stepper", "key": "bar.workspaces.shown", "label": "Workspaces shown", "min": 1, "max": 30, "step": 1, "integer": true, "default": 10 },
-            { "type": "stepper", "key": "bar.workspaces.showNumberDelay", "label": "Super number delay", "min": 0, "max": 1000, "step": 50, "integer": true, "unit": "ms", "default": 300 }
+            {
+              "type": "stepper",
+              "key": "bar.workspaces.shown",
+              "label": "Workspaces shown",
+              "min": 1,
+              "max": 30,
+              "step": 1,
+              "integer": true,
+              "default": 10
+            }
           ]
         },
         {
@@ -131,9 +213,43 @@
           "label": "Number style",
           "default": [],
           "options": [
-            { "label": "Normal", "icon": "timer_10", "value": [] },
-            { "label": "Han chars", "icon": "square_dot", "value": ["一","二","三","四","五","六","七","八","九","十"] },
-            { "label": "Roman", "icon": "account_balance", "value": ["I","II","III","IV","V","VI","VII","VIII","IX","X"] }
+            {
+              "label": "Normal",
+              "icon": "timer_10",
+              "value": []
+            },
+            {
+              "label": "Han chars",
+              "icon": "square_dot",
+              "value": [
+                "一",
+                "二",
+                "三",
+                "四",
+                "五",
+                "六",
+                "七",
+                "八",
+                "九",
+                "十"
+              ]
+            },
+            {
+              "label": "Roman",
+              "icon": "account_balance",
+              "value": [
+                "I",
+                "II",
+                "III",
+                "IV",
+                "V",
+                "VI",
+                "VII",
+                "VIII",
+                "IX",
+                "X"
+              ]
+            }
           ]
         }
       ]
@@ -149,23 +265,33 @@
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "tray.invertPinnedItems", "label": "Pinned by default", "default": true },
-            { "type": "toggle", "key": "tray.monochromeIcons", "label": "Tint tray icons", "default": true }
+            {
+              "type": "toggle",
+              "key": "tray.invertPinnedItems",
+              "label": "Pin new tray items by default",
+              "default": true,
+              "tooltip": "New tray icons start pinned on the bar instead of hidden in the overflow menu."
+            },
+            {
+              "type": "toggle",
+              "key": "tray.monochromeIcons",
+              "label": "Tint tray icons",
+              "default": true,
+              "tooltip": "Draws tray icons in a single color to match the theme."
+            }
           ]
         },
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "tray.filterPassive", "label": "Hide passive items", "default": true },
-            { "type": "toggle", "key": "tray.showItemId", "label": "Show item IDs", "default": false }
+            {
+              "type": "toggle",
+              "key": "tray.filterPassive",
+              "label": "Hide passive items",
+              "default": true,
+              "tooltip": "Hides tray icons that apps mark as inactive."
+            }
           ]
-        },
-        {
-          "type": "list",
-          "key": "tray.pinnedItems",
-          "label": "Pinned tray items",
-          "placeholder": "App / tray ID...",
-          "default": ["Fcitx"]
         }
       ]
     },
@@ -180,22 +306,53 @@
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "bar.utilButtons.showScreenSnip", "label": "Screen snip", "default": true },
-            { "type": "toggle", "key": "bar.utilButtons.showColorPicker", "label": "Color picker", "default": false }
+            {
+              "type": "toggle",
+              "key": "bar.utilButtons.showScreenSnip",
+              "label": "Screen snip",
+              "default": true
+            },
+            {
+              "type": "toggle",
+              "key": "bar.utilButtons.showColorPicker",
+              "label": "Color picker",
+              "default": false
+            }
           ]
         },
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "bar.utilButtons.showKeyboardToggle", "label": "Keyboard toggle", "default": true },
-            { "type": "toggle", "key": "bar.utilButtons.showMicToggle", "label": "Mic toggle", "default": false }
+            {
+              "type": "toggle",
+              "key": "bar.utilButtons.showKeyboardToggle",
+              "label": "Keyboard toggle",
+              "default": true
+            },
+            {
+              "type": "toggle",
+              "key": "bar.utilButtons.showMicToggle",
+              "label": "Mic toggle",
+              "default": false
+            }
           ]
         },
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "bar.utilButtons.showDarkModeToggle", "label": "Dark/Light toggle", "default": true },
-            { "type": "toggle", "key": "bar.utilButtons.showPerformanceProfileToggle", "label": "Performance profile", "default": false }
+            {
+              "type": "toggle",
+              "key": "bar.utilButtons.showDarkModeToggle",
+              "label": "Dark mode button",
+              "default": true,
+              "tooltip": "Shows a bar button that switches between dark and light mode."
+            },
+            {
+              "type": "toggle",
+              "key": "bar.utilButtons.showPerformanceProfileToggle",
+              "label": "Performance profile",
+              "default": false
+            }
           ]
         }
       ]
@@ -211,8 +368,13 @@
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "sidebar.keepRightSidebarLoaded", "label": "Keep right sidebar loaded", "default": true },
-            { "type": "toggle", "key": "sidebar.translator.enable", "label": "Enable translator tab", "default": false }
+            {
+              "type": "toggle",
+              "key": "sidebar.translator.enable",
+              "label": "Enable translator tab",
+              "default": false,
+              "tooltip": "Adds a translator tab to the right sidebar."
+            }
           ]
         },
         {
@@ -222,34 +384,49 @@
           "label": "Quick toggles style",
           "default": "android",
           "options": [
-            { "label": "Classic", "value": "classic" },
-            { "label": "Android", "value": "android" }
+            {
+              "label": "Classic",
+              "value": "classic"
+            },
+            {
+              "label": "Android",
+              "value": "android"
+            }
           ]
-        },
-        {
-          "type": "stepper",
-          "key": "sidebar.quickToggles.android.columns",
-          "label": "Android grid columns",
-          "min": 1,
-          "max": 8,
-          "step": 1,
-          "integer": true,
-          "default": 5,
-          "visibleWhen": "sidebar.quickToggles.style == 'android'"
         },
         {
           "type": "subsection",
           "label": "Quick sliders",
           "items": [
-            { "type": "toggle", "key": "sidebar.quickSliders.enable", "label": "Show quick sliders", "default": false },
+            {
+              "type": "toggle",
+              "key": "sidebar.quickSliders.enable",
+              "label": "Show quick sliders",
+              "default": false
+            },
             {
               "type": "row",
-              "visibleWhen": "sidebar.quickSliders.enable",
               "items": [
-                { "type": "toggle", "key": "sidebar.quickSliders.showBrightness", "label": "Brightness", "default": true },
-                { "type": "toggle", "key": "sidebar.quickSliders.showVolume", "label": "Volume", "default": true },
-                { "type": "toggle", "key": "sidebar.quickSliders.showMic", "label": "Mic", "default": false }
-              ]
+                {
+                  "type": "toggle",
+                  "key": "sidebar.quickSliders.showBrightness",
+                  "label": "Brightness",
+                  "default": true
+                },
+                {
+                  "type": "toggle",
+                  "key": "sidebar.quickSliders.showVolume",
+                  "label": "Volume",
+                  "default": true
+                },
+                {
+                  "type": "toggle",
+                  "key": "sidebar.quickSliders.showMic",
+                  "label": "Mic",
+                  "default": false
+                }
+              ],
+              "enabledWhen": "sidebar.quickSliders.enable"
             }
           ]
         }
@@ -266,48 +443,38 @@
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "bar.weather.enable", "label": "Weather module", "default": false },
-            { "type": "toggle", "key": "bar.weather.enableGPS", "label": "GPS location", "default": true }
+            {
+              "type": "toggle",
+              "key": "bar.weather.enable",
+              "label": "Show weather",
+              "default": false
+            }
+          ]
+        },
+        {
+          "type": "divider"
+        },
+        {
+          "type": "row",
+          "items": [
+            {
+              "type": "toggle",
+              "key": "bar.indicators.notifications.showUnreadCount",
+              "label": "Show unread count",
+              "default": false
+            }
           ]
         },
         {
           "type": "row",
           "items": [
-            { "type": "input", "key": "bar.weather.city", "label": "City", "placeholder": "Auto via GPS" },
-            { "type": "toggle", "key": "bar.weather.useUSCS", "label": "Fahrenheit (°F)", "default": false }
-          ]
-        },
-        {
-          "type": "stepper",
-          "key": "bar.weather.fetchInterval",
-          "label": "Weather interval",
-          "min": 5,
-          "max": 60,
-          "step": 5,
-          "integer": true,
-          "unit": "min",
-          "default": 10
-        },
-        { "type": "divider" },
-        {
-          "type": "row",
-          "items": [
-            { "type": "stepper", "key": "resources.updateInterval", "label": "Resources poll", "min": 500, "max": 10000, "step": 250, "integer": true, "unit": "ms", "default": 3000 },
-            { "type": "stepper", "key": "notifications.timeout", "label": "Notification timeout", "min": 1000, "max": 30000, "step": 500, "integer": true, "unit": "ms", "default": 7000 }
-          ]
-        },
-        {
-          "type": "row",
-          "items": [
-            { "type": "stepper", "key": "osd.timeout", "label": "OSD timeout", "min": 300, "max": 5000, "step": 100, "integer": true, "unit": "ms", "default": 1000 },
-            { "type": "toggle", "key": "bar.indicators.notifications.showUnreadCount", "label": "Show unread count", "default": false }
-          ]
-        },
-        {
-          "type": "row",
-          "items": [
-            { "type": "toggle", "key": "bar.tooltips.clickToShow", "label": "Click to show tooltips", "default": false },
-            { "type": "toggle", "key": "interactions.deadPixelWorkaround.enable", "label": "Dead pixel workaround", "default": false }
+            {
+              "type": "toggle",
+              "key": "bar.tooltips.clickToShow",
+              "label": "Click to show tooltips",
+              "default": false,
+              "tooltip": "Show bar tooltips when you click, instead of when you hover."
+            }
           ]
         }
       ]
@@ -320,14 +487,13 @@
       "priority": 30,
       "config": "bar",
       "items": [
-        { "type": "toggle", "key": "audio.protection.enable", "label": "Earbang protection", "description": "Prevent sudden volume jumps and cap max level", "default": false },
         {
-          "type": "row",
-          "visibleWhen": "audio.protection.enable",
-          "items": [
-            { "type": "stepper", "key": "audio.protection.maxAllowedIncrease", "label": "Max jump", "min": 1, "max": 100, "step": 2, "integer": true, "unit": "%", "default": 10 },
-            { "type": "stepper", "key": "audio.protection.maxAllowed", "label": "Volume cap", "min": 10, "max": 154, "step": 2, "integer": true, "unit": "%", "default": 99 }
-          ]
+          "type": "toggle",
+          "key": "audio.protection.enable",
+          "label": "Sudden volume spike protection",
+          "description": "Prevent sudden volume jumps and cap max level",
+          "default": false,
+          "tooltip": "Limits sudden loud jumps in volume to protect your ears."
         }
       ]
     },
@@ -342,16 +508,13 @@
         {
           "type": "row",
           "items": [
-            { "type": "stepper", "key": "battery.low", "label": "Low warning", "min": 5, "max": 50, "step": 5, "integer": true, "unit": "%", "default": 20 },
-            { "type": "stepper", "key": "battery.critical", "label": "Critical", "min": 1, "max": 25, "step": 1, "integer": true, "unit": "%", "default": 5 },
-            { "type": "stepper", "key": "battery.full", "label": "Full warning", "min": 80, "max": 101, "step": 1, "integer": true, "unit": "%", "default": 101 }
-          ]
-        },
-        {
-          "type": "row",
-          "items": [
-            { "type": "toggle", "key": "battery.automaticSuspend", "label": "Auto-suspend on critical", "default": true },
-            { "type": "stepper", "key": "battery.suspend", "label": "Suspend at", "min": 1, "max": 20, "step": 1, "integer": true, "unit": "%", "default": 3, "visibleWhen": "battery.automaticSuspend" }
+            {
+              "type": "toggle",
+              "key": "battery.automaticSuspend",
+              "label": "Auto-suspend on critical",
+              "default": true,
+              "tooltip": "Suspends the computer when the battery reaches the critical level."
+            }
           ]
         }
       ]
@@ -359,7 +522,7 @@
     {
       "id": "logical-bar.light-pomodoro",
       "page": "general",
-      "title": "Night Light & Timers",
+      "title": "Night Light",
       "icon": "bedtime",
       "priority": 50,
       "config": "bar",
@@ -367,8 +530,20 @@
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "light.night.automatic", "label": "Automatic night light", "default": true },
-            { "type": "toggle", "key": "light.antiFlashbang.enable", "label": "Anti-flashbang", "default": false }
+            {
+              "type": "toggle",
+              "key": "light.night.automatic",
+              "label": "Automatic night light",
+              "default": true,
+              "tooltip": "Turns the warm night filter on and off on a schedule."
+            },
+            {
+              "type": "toggle",
+              "key": "light.antiFlashbang.enable",
+              "label": "Reduce sudden bright flashes",
+              "default": false,
+              "tooltip": "Dims the screen briefly when a bright window suddenly appears in dark mode."
+            }
           ]
         },
         {
@@ -387,18 +562,34 @@
           "type": "row",
           "visibleWhen": "light.night.automatic",
           "items": [
-            { "type": "input", "key": "light.night.from", "label": "From", "default": "19:00" },
-            { "type": "input", "key": "light.night.to", "label": "To", "default": "06:30" }
+            {
+              "type": "input",
+              "key": "light.night.from",
+              "label": "From",
+              "default": "19:00"
+            },
+            {
+              "type": "input",
+              "key": "light.night.to",
+              "label": "To",
+              "default": "06:30"
+            }
           ]
-        },
-        { "type": "divider" },
+        }
+      ]
+    },
+    {
+      "id": "logical-bar.timers",
+      "page": "general",
+      "title": "Timers",
+      "icon": "timer",
+      "config": "bar",
+      "items": [
         {
-          "type": "row",
-          "items": [
-            { "type": "stepper", "key": "time.pomodoro.focus", "label": "Focus", "min": 60, "max": 7200, "step": 60, "integer": true, "unit": "s", "default": 1500 },
-            { "type": "stepper", "key": "time.pomodoro.breakTime", "label": "Break", "min": 30, "max": 1800, "step": 30, "integer": true, "unit": "s", "default": 300 },
-            { "type": "stepper", "key": "time.pomodoro.longBreak", "label": "Long break", "min": 60, "max": 3600, "step": 60, "integer": true, "unit": "s", "default": 900 }
-          ]
+          "type": "toggle",
+          "key": "sounds.pomodoro",
+          "label": "Pomodoro sounds",
+          "default": false
         }
       ]
     },
@@ -416,25 +607,22 @@
             {
               "type": "choose",
               "style": "chips",
-              "key": "policies.ai",
-              "label": "AI policy",
-              "default": 1,
-              "options": [
-                { "label": "Off", "value": 0 },
-                { "label": "Enabled", "value": 1 },
-                { "label": "Local only", "value": 2 }
-              ]
-            },
-            {
-              "type": "choose",
-              "style": "chips",
               "key": "policies.weeb",
-              "label": "Anime policy",
+              "label": "Anime artwork",
               "default": 1,
               "options": [
-                { "label": "Off", "value": 0 },
-                { "label": "On", "value": 1 },
-                { "label": "Minimal", "value": 2 }
+                {
+                  "label": "Off",
+                  "value": 0
+                },
+                {
+                  "label": "On",
+                  "value": 1
+                },
+                {
+                  "label": "Minimal",
+                  "value": 2
+                }
               ]
             }
           ]
@@ -442,22 +630,13 @@
         {
           "type": "row",
           "items": [
-            { "type": "toggle", "key": "sounds.battery", "label": "Battery sounds", "default": false },
-            { "type": "toggle", "key": "sounds.pomodoro", "label": "Pomodoro sounds", "default": false }
-          ]
-        },
-        {
-          "type": "row",
-          "items": [
-            { "type": "input", "key": "apps.terminal", "label": "Terminal", "default": "kitty -1" },
-            { "type": "input", "key": "apps.volumeMixer", "label": "Volume mixer", "default": "pavucontrol" }
-          ]
-        },
-        {
-          "type": "row",
-          "items": [
-            { "type": "input", "key": "apps.network", "label": "Network app", "default": "kcmshell6 kcm_networkmanagement" },
-            { "type": "input", "key": "apps.bluetooth", "label": "Bluetooth app", "default": "kcmshell6 kcm_bluetooth" }
+            {
+              "type": "toggle",
+              "key": "sounds.battery",
+              "label": "Battery sounds",
+              "default": false,
+              "tooltip": "Plays a sound for low and full battery warnings."
+            }
           ]
         }
       ]

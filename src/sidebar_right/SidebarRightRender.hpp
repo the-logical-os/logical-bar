@@ -4,13 +4,18 @@
 #include "core/Types.hpp"
 #include "services/QuickToggleService.hpp"
 #include "ui/BarPrimitives.hpp"
-#include "ui/TextFieldController.hpp"
+
+#include <logical-ui/LogicalUI.hpp>
 
 #include <cairo/cairo.h>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+namespace lbar::ui {
+using lui::TextFieldController;
+} // namespace lbar::ui
 
 namespace lbar::sr {
 

@@ -6,12 +6,12 @@
 #include "media/MediaControls.hpp"
 #include "osd/OnScreenDisplay.hpp"
 #include "session/SessionScreen.hpp"
-#include "services/ProcessRunner.hpp"
+#include <logical-core/ProcessRunner.hpp>
 #include "sidebar_left/SidebarLeftRender.hpp"
 #include "sidebar_right/SidebarRight.hpp"
 #include "sidebar_right/SidebarRightRender.hpp"
 #include "ui/BarPrimitives.hpp"
-#include "ui/TextFieldController.hpp"
+#include <logical-ui/LogicalUI.hpp>
 
 #include <logical-pkg/LogicalPkg.hpp>
 

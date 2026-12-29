@@ -1,7 +1,7 @@
 Name:           logical-bar
-Version:        1.3.20
+Version:        3.0.0
 # ALWAYS change this index after rebuilding
-Release:        2%{?dist}
+Release:        1%{?dist}
 Summary:        Pure C++20 top bar and sliding sidebars replicating illogical-impulse
 
 License:        GPL-3.0-or-later
@@ -13,7 +13,7 @@ BuildRequires:  gcc-c++
 BuildRequires:  ninja-build
 BuildRequires:  pkgconfig
 BuildRequires:  wayland-devel
-BuildRequires:  pkgconfig(logical-ui) >= 1.0
+BuildRequires:  pkgconfig(logical-toolkit) >= 3.0
 BuildRequires:  pkgconfig(wayland-client)
 BuildRequires:  pkgconfig(xkbcommon)
 BuildRequires:  pkgconfig(libsystemd)
@@ -24,7 +24,7 @@ BuildRequires:  systemd-rpm-macros
 BuildRequires:  cmake(nlohmann_json)
 BuildRequires:  pkgconfig(wayland-protocols)
 
-Requires:       logical-ui%{?_isa} >= 1.0
+Requires:       logical-toolkit%{?_isa} >= 3.0
 Requires:       curl
 Requires:       wl-clipboard
 Requires:       xdg-utils
@@ -72,17 +72,14 @@ ln -s ../logical-bar.service %{buildroot}%{_userunitdir}/logical-shell-session.t
 %systemd_user_postun_with_restart logical-bar.service
 
 %files
-%doc README.md API_TODO.md
 %{_bindir}/%{name}
 %{_datadir}/%{name}/assets/icons
 %{_sysconfdir}/logical-settings.d/30-logical-bar.json
 %dir %{_sysconfdir}/%{name}
-%dir %{_sysconfdir}/%{name}/tiles.d
+%dir %{_datadir}/%{name}/tiles.d
 %dir %{_datadir}/%{name}/tiles.d
 %{_userunitdir}/logical-bar.service
 %{_userunitdir}/logical-shell-session.target.wants/logical-bar.service
 
 %changelog
-* Sun Dec 20 2026 fb24m <hello@fb24m.ru> - 1.0.0-1
-- Initial pure C++20/Cairo release of logical-bar with top bar, popups,
-  right sidebar, left sidebar, and screenshot test suite
+* Tue Dec 29 2026 fb24m - 3.0.0-1

@@ -5,9 +5,13 @@
 #include <string>
 #include <vector>
 
+namespace lcore {
+class ProcessRunner;
+}
+
 namespace lbar {
 
-class ProcessRunner;
+using ProcessRunner = lcore::ProcessRunner;
 
 struct HyprClientInfo {
   std::string address;
@@ -85,6 +89,7 @@ public:
   std::string activeWorkspaceMonitor() const;
 
   std::string sendCommand(const std::string &cmd) const;
+  static std::string escapeLuaString(const std::string &s);
   void switchWorkspace(int wsId) const;
   void stepWorkspace(int delta) const;
   void toggleSpecialWorkspace(const std::string &name = "special") const;

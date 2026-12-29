@@ -754,16 +754,8 @@ void QuickToggleService::triggerMain(const std::string &type,
     extra_.cloudflareWarpActive = !extra_.cloudflareWarpActive;
     notify();
   } else if (type == "gameMode") {
-    extra_.gameMode = !extra_.gameMode;
-    if (extra_.gameMode) {
-      runner_.spawnDetachedAsync(
-          {"bash", "-c",
-           "hyprctl --batch 'keyword animations:enabled 0; keyword "
-           "decoration:shadow:enabled 0; keyword decoration:blur:enabled 0'"});
-    } else {
-      runner_.spawnDetachedAsync({"hyprctl", "reload"});
-    }
-    notify();
+    if (onToggleGameMode)
+      onToggleGameMode();
   } else if (type == "screenSnip") {
     if (onRequestCloseSidebar)
       onRequestCloseSidebar();

@@ -12,7 +12,8 @@
 #include "services/MprisService.hpp"
 #include "services/NetworkService.hpp"
 #include "services/NotificationService.hpp"
-#include "services/ProcessRunner.hpp"
+#include <logical-core/ProcessRunner.hpp>
+namespace lbar { using ProcessRunner = lcore::ProcessRunner; }
 #include "services/QuickToggleService.hpp"
 #include "services/RecordingService.hpp"
 #include "services/ResourceUsageService.hpp"

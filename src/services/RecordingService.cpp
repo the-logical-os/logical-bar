@@ -1,6 +1,6 @@
 #include "services/RecordingService.hpp"
 #include "core/Types.hpp"
-#include "services/ProcessRunner.hpp"
+#include <logical-core/ProcessRunner.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -140,12 +140,12 @@ uint64_t RecordingService::nextWakeupMs(uint64_t nowMs) const {
 }
 
 void RecordingService::togglePause() {
-  ProcessRunner::spawnDetached(
+  lcore::ProcessRunner::spawnDetached(
       {"qs", "-c", "logical-snip", "ipc", "call", "record", "togglePause"});
 }
 
 void RecordingService::stopRecording() {
-  ProcessRunner::spawnDetached(
+  lcore::ProcessRunner::spawnDetached(
       {"qs", "-c", "logical-snip", "ipc", "call", "record", "stop"});
 }
 

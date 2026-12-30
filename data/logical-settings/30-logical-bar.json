@@ -5,6 +5,17 @@
   "priority": 30,
   "primaryPage": "bar",
   "primarySection": "logical-bar.positioning",
+  "pages": [
+    {
+      "id": "bar",
+      "title": "Bar",
+      "icon": "toast",
+      "iconRotation": 180,
+      "priority": 30,
+      "group": "core",
+      "hideIfEmpty": true
+    }
+  ],
   "sections": [
     {
       "id": "logical-bar.positioning",
@@ -13,6 +24,13 @@
       "icon": "view_agenda",
       "priority": 10,
       "config": "bar",
+      "mirrorTo": [
+        {
+          "id": "appearance.bar.positioning",
+          "page": "appearance",
+          "priority": 35
+        }
+      ],
       "items": [
         {
           "type": "choose",

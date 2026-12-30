@@ -10,7 +10,7 @@
       "id": "logical-bar.positioning",
       "page": "bar",
       "title": "Positioning & Style",
-      "icon": "spoke",
+      "icon": "view_agenda",
       "priority": 10,
       "config": "bar",
       "items": [
@@ -122,6 +122,19 @@
         },
         {
           "type": "row",
+          "visibleWhen": "bar.autoHide.enable",
+          "items": [
+            {
+              "type": "toggle",
+              "key": "bar.autoHide.pushWindows",
+              "label": "Push windows on auto-hide",
+              "default": false,
+              "tooltip": "Moves open windows out of the way when the bar slides in, instead of covering them."
+            }
+          ]
+        },
+        {
+          "type": "row",
           "items": [
             {
               "type": "toggle",
@@ -134,20 +147,8 @@
               "key": "bar.floatStyleShadow",
               "label": "Float shadow",
               "default": true,
+              "visibleWhen": "bar.cornerStyle == 1",
               "tooltip": "Adds a soft shadow under a floating bar."
-            }
-          ]
-        },
-        {
-          "type": "row",
-          "items": [
-            {
-              "type": "toggle",
-              "key": "bar.autoHide.pushWindows",
-              "label": "Push windows on auto-hide",
-              "default": false,
-              "enabledWhen": "bar.autoHide.enable",
-              "tooltip": "Moves open windows out of the way when the bar slides in, instead of covering them."
             }
           ]
         }
@@ -287,7 +288,7 @@
             {
               "type": "toggle",
               "key": "tray.filterPassive",
-              "label": "Hide passive items",
+              "label": "Hide inactive icons",
               "default": true,
               "tooltip": "Hides tray icons that apps mark as inactive."
             }
@@ -426,7 +427,7 @@
                   "default": false
                 }
               ],
-              "enabledWhen": "sidebar.quickSliders.enable"
+              "visibleWhen": "sidebar.quickSliders.enable"
             }
           ]
         }
@@ -482,8 +483,8 @@
     {
       "id": "logical-bar.audio",
       "page": "general",
-      "title": "Audio Protection",
-      "icon": "volume_up",
+      "title": "Audio & Power",
+      "icon": "tune",
       "priority": 30,
       "config": "bar",
       "items": [
@@ -494,28 +495,13 @@
           "description": "Prevent sudden volume jumps and cap max level",
           "default": false,
           "tooltip": "Limits sudden loud jumps in volume to protect your ears."
-        }
-      ]
-    },
-    {
-      "id": "logical-bar.battery",
-      "page": "general",
-      "title": "Battery & Power",
-      "icon": "battery_full",
-      "priority": 40,
-      "config": "bar",
-      "items": [
+        },
         {
-          "type": "row",
-          "items": [
-            {
-              "type": "toggle",
-              "key": "battery.automaticSuspend",
-              "label": "Auto-suspend on critical",
-              "default": true,
-              "tooltip": "Suspends the computer when the battery reaches the critical level."
-            }
-          ]
+          "type": "toggle",
+          "key": "battery.automaticSuspend",
+          "label": "Suspend on low battery",
+          "default": true,
+          "tooltip": "Suspends the computer when the battery reaches the critical level."
         }
       ]
     },
@@ -528,23 +514,18 @@
       "config": "bar",
       "items": [
         {
-          "type": "row",
-          "items": [
-            {
-              "type": "toggle",
-              "key": "light.night.automatic",
-              "label": "Automatic night light",
-              "default": true,
-              "tooltip": "Turns the warm night filter on and off on a schedule."
-            },
-            {
-              "type": "toggle",
-              "key": "light.antiFlashbang.enable",
-              "label": "Reduce sudden bright flashes",
-              "default": false,
-              "tooltip": "Dims the screen briefly when a bright window suddenly appears in dark mode."
-            }
-          ]
+          "type": "toggle",
+          "key": "light.night.automatic",
+          "label": "Automatic night light",
+          "default": true,
+          "tooltip": "Turns the warm night filter on and off on a schedule."
+        },
+        {
+          "type": "toggle",
+          "key": "light.antiFlashbang.enable",
+          "label": "Reduce sudden bright flashes",
+          "default": false,
+          "tooltip": "Dims the screen briefly when a bright window suddenly appears in dark mode."
         },
         {
           "type": "slider",
@@ -580,9 +561,10 @@
     },
     {
       "id": "logical-bar.timers",
-      "page": "general",
+      "page": "bar",
       "title": "Timers",
       "icon": "timer",
+      "priority": 70,
       "config": "bar",
       "items": [
         {

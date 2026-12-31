@@ -2913,10 +2913,54 @@ void testSidebarRightNotificationInteractions() {
   std::cout << "[PASS] testSidebarRightNotificationInteractions\n";
 }
 
+void testFullscreenMaximizeLogic() {
+  CHECK(!lbar::HyprlandService::isTrueFullscreenMode(0));
+  CHECK(!lbar::HyprlandService::isTrueFullscreenMode(1));
+  CHECK(lbar::HyprlandService::isTrueFullscreenMode(2));
+  CHECK(lbar::HyprlandService::isTrueFullscreenMode(3));
+
+  lbar::HyprlandService hypr;
+  std::vector<lbar::HyprMonitorInfo> mons = {
+      {0, "DP-1", 1, "", 0, 0, 1920, 1080, 1.0}};
+  std::vector<lbar::HyprClientInfo> cls = {
+      {"0x1", "kitty", "kitty", "max", 1, 0, 1920, 1080, 1, 100, true, false},
+      {"0x2", "mpv", "mpv", "fs", 2, 0, 1920, 1080, 2, 101, true, false},
+      {"0x3", "mpv", "mpv", "both", 3, 0, 1920, 1080, 3, 102, true, false},
+      {"0x4", "mpv", "mpv", "unmapped", 4, 0, 1920, 1080, 2, 103, false, false},
+      {"0x5", "mpv", "mpv", "hidden", 5, 0, 1920, 1080, 2, 104, true, true},
+  };
+  hypr.setSnapshotState(mons, {}, cls, {}, {});
+  CHECK(!hypr.monitorHasFullscreen("DP-1")); // workspace 1: Maximize (1)
+
+  mons[0].activeWorkspaceId = 2;
+  hypr.setSnapshotState(mons, {}, cls, {}, {});
+  CHECK(hypr.monitorHasFullscreen("DP-1")); // workspace 2: True fullscreen (2)
+
+  mons[0].activeWorkspaceId = 3;
+  hypr.setSnapshotState(mons, {}, cls, {}, {});
+  CHECK(hypr.monitorHasFullscreen("DP-1")); // workspace 3: Max + fullscreen (3)
+
+  mons[0].activeWorkspaceId = 4;
+  hypr.setSnapshotState(mons, {}, cls, {}, {});
+  CHECK(!hypr.monitorHasFullscreen("DP-1")); // workspace 4: unmapped
+
+  mons[0].activeWorkspaceId = 5;
+  hypr.setSnapshotState(mons, {}, cls, {}, {});
+  CHECK(!hypr.monitorHasFullscreen("DP-1")); // workspace 5: hidden
+
+  // Switching back to maximized workspace clears fullscreen immediately
+  mons[0].activeWorkspaceId = 1;
+  hypr.setSnapshotState(mons, {}, cls, {}, {});
+  CHECK(!hypr.monitorHasFullscreen("DP-1"));
+
+  std::cout << "[PASS] testFullscreenMaximizeLogic\n";
+}
+
 } // namespace
 
 int main() {
   testCoreHelpers();
+  testFullscreenMaximizeLogic();
   testLogicalPkgEngine();
   testBarSnapshotsAndRefCompare();
   testPopupSnapshots();

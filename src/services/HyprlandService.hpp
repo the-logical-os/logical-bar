@@ -24,6 +24,8 @@ struct HyprClientInfo {
   int height = 0;
   int fullscreen = 0;
   int pid = -1;
+  bool mapped = true;
+  bool hidden = false;
 };
 
 struct HyprWorkspaceInfo {
@@ -83,6 +85,9 @@ public:
   const HyprMonitorInfo *findMonitor(const std::string &name) const;
   const HyprClientInfo *biggestWindowForWorkspace(int workspaceId) const;
   bool workspaceOccupied(int workspaceId) const;
+  static constexpr bool isTrueFullscreenMode(int mode) {
+    return (mode & 2) != 0;
+  }
   bool monitorHasFullscreen(const std::string &monitorName) const;
   int activeWorkspaceForMonitor(const std::string &monitorName) const;
   std::string specialWorkspaceName(const std::string &monitorName) const;

@@ -140,7 +140,7 @@ ParsedHyprState fetchHyprStateFromSocket(const std::string &sockPath) {
           w.monitor = it.value("monitor", "");
           w.monitorId = it.value("monitorID", -1);
           w.windows = it.value("windows", 0);
-          w.hasFullscreen = it.value("hasfullscreen", false);
+          w.hasFullscreen = false;
           out.workspaces.push_back(std::move(w));
         }
       }
@@ -160,8 +160,16 @@ ParsedHyprState fetchHyprStateFromSocket(const std::string &sockPath) {
           c.initialClass = it.value("initialClass", "");
           c.title = it.value("title", "");
           c.monitorId = it.value("monitor", -1);
-          c.fullscreen = it.value("fullscreen", 0);
+          if (it.contains("fullscreen")) {
+            const auto &fs = it["fullscreen"];
+            if (fs.is_number_integer())
+              c.fullscreen = fs.get<int>();
+            else if (fs.is_boolean())
+              c.fullscreen = fs.get<bool>() ? 2 : 0;
+          }
           c.pid = it.value("pid", -1);
+          c.mapped = it.value("mapped", true);
+          c.hidden = it.value("hidden", false);
           if (it.contains("workspace") && it["workspace"].is_object()) {
             c.workspaceId = it["workspace"].value("id", -1);
           }
@@ -174,6 +182,19 @@ ParsedHyprState fetchHyprStateFromSocket(const std::string &sockPath) {
         }
       }
     } catch (...) {
+    }
+  }
+
+  if (out.hasClients && out.hasWorkspaces) {
+    for (auto &w : out.workspaces) {
+      w.hasFullscreen = false;
+      for (const auto &c : out.clients) {
+        if (c.workspaceId == w.id && c.mapped && !c.hidden &&
+            HyprlandService::isTrueFullscreenMode(c.fullscreen)) {
+          w.hasFullscreen = true;
+          break;
+        }
+      }
     }
   }
 
@@ -384,6 +405,8 @@ void HyprlandService::processEvents() {
   }
   if (start > 0)
     eventBuf_.erase(0, start);
+  else if (eventBuf_.size() > 262144)
+    eventBuf_.clear();
 
   if (needRefresh) {
     if (runner_)
@@ -648,7 +671,8 @@ bool HyprlandService::monitorHasFullscreen(
   if (!m)
     return false;
   for (const auto &c : clients_) {
-    if (c.workspaceId == m->activeWorkspaceId && c.fullscreen != 0)
+    if (c.workspaceId == m->activeWorkspaceId && c.mapped && !c.hidden &&
+        isTrueFullscreenMode(c.fullscreen))
       return true;
   }
   return false;

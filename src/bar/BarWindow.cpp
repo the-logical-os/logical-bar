@@ -8,6 +8,7 @@
 #include <limits>
 #include <linux/input-event-codes.h>
 #include <unordered_set>
+#include <wayland-client.h>
 
 namespace lbar::bar {
 
@@ -85,7 +86,11 @@ void BarWindow::create() {
   int winH = static_cast<int>(ap.sizes.barHeight + ap.rounding.screenRounding);
   ltk::wayland::LayerSurfaceConfig lcfg;
   lcfg.output = output_->output;
-  lcfg.layer = ltk::wayland::Layer::Overlay;
+  baseLayer_ = ltk::wayland::Layer::Overlay;
+  externalLayerElevated_ = svc_.state.externalHidden;
+  lcfg.layer =
+      svc_.state.externalHidden ? ltk::wayland::Layer::Overlay : baseLayer_;
+  currentLayer_ = lcfg.layer;
   lcfg.anchor = ltk::wayland::Anchor::Left | ltk::wayland::Anchor::Right |
                 (cfg.bottom ? ltk::wayland::Anchor::Bottom
                             : ltk::wayland::Anchor::Top);
@@ -106,6 +111,8 @@ void BarWindow::create() {
 void BarWindow::destroy() {
   popups_.hideImmediateForParent(surface_.zwlrLayerSurface());
   surface_.destroy();
+  externalLayerElevated_ = false;
+  currentLayer_ = baseLayer_;
 }
 
 BarPopupAnchor BarWindow::makePopupAnchor(const Rect &widgetRect) const {
@@ -183,9 +190,42 @@ void BarWindow::updateExclusiveZone() {
   surface_.setExclusiveZone(zone);
 }
 
+void BarWindow::syncExternalLayer(bool allowCommit) {
+  if (!surface_.isCreated())
+    return;
+  zwlr_layer_surface_v1 *ls = surface_.zwlrLayerSurface();
+  uint32_t ver =
+      ls ? wl_proxy_get_version(reinterpret_cast<wl_proxy *>(ls)) : 0u;
+  ltk::wayland::Layer desired = computeExternalLayer(
+      baseLayer_, svc_.state.externalHidden, barSlide_.running(),
+      externalLayerElevated_, ver);
+  if (desired != currentLayer_ && ver >= 2) {
+    surface_.setLayer(desired);
+    currentLayer_ = desired;
+    if (allowCommit)
+      surface_.commit();
+  }
+}
+
+void BarWindow::onExternalHiddenChanged(bool hidden, double nowMs) {
+  if (hidden) {
+    externalLayerElevated_ = true;
+    syncExternalLayer(true);
+  }
+  tick(nowMs);
+  updateInputMask(true);
+  syncExternalLayer(true);
+  requestRedraw();
+}
+
 void BarWindow::updateInputMask(bool allowCommit) {
   if (!surface_.isCreated())
     return;
+  if (svc_.state.externalHidden) {
+    if (surface_.clearInputRegion() && allowCommit && !surface_.isDirty())
+      surface_.commit();
+    return;
+  }
   const auto &cfg = svc_.cfg.config();
   const auto &ap = svc_.cfg.appearance();
   double barH = ap.sizes.barHeight;
@@ -638,6 +678,7 @@ void BarWindow::tick(double nowMs) {
 
   if (barSlide_.running())
     updateInputMask(!dirty);
+  syncExternalLayer(!dirty);
   if (dirty)
     surface_.requestFrame();
 }

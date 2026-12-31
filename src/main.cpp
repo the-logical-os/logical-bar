@@ -159,12 +159,16 @@ int main(int argc, char **argv) {
       if (hidden) {
         popups.hideImmediate();
         osd.hideImmediate();
+        sessionScreen.close();
+        mediaControls.close();
+        sidebarLeft.close();
+        sidebarRight.close();
       }
       double nowF = lbar::steadyNowMsF();
       for (auto &b : bars) {
-        b->tick(nowF);
-        b->requestRedraw();
+        b->onExternalHiddenChanged(hidden, nowF);
       }
+      wl.flush();
     };
     dbusService.init();
 

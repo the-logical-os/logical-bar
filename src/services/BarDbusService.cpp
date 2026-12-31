@@ -86,6 +86,7 @@ void BarDbusService::processBusEvents() {
     return;
   while (sd_bus_process(bus_, nullptr) > 0) {
   }
+  sd_bus_flush(bus_);
 }
 
 void BarDbusService::setExternalHidden(bool hidden) {

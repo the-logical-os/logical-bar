@@ -28,6 +28,7 @@ public:
   void tick(double nowMs);
   uint64_t nextWakeupMs(uint64_t nowMs) const;
   bool isSlideAnimating() const { return barSlide_.running(); }
+  void onExternalHiddenChanged(bool hidden, double nowMs);
   static bool computeHiddenState(bool externalHidden, bool autoHideEnable,
                                  bool monitorFullscreen,
                                  bool hideWhenFullscreen, bool mustShow) {
@@ -36,6 +37,22 @@ public:
     bool shouldHide =
         autoHideEnable || (monitorFullscreen && hideWhenFullscreen);
     return shouldHide && !mustShow;
+  }
+  static ltk::wayland::Layer computeExternalLayer(
+      ltk::wayland::Layer baseLayer, bool externalHidden, bool slideAnimating,
+      bool &inOutElevated, uint32_t layerShellVersion = 2) {
+    if (layerShellVersion < 2) {
+      inOutElevated = false;
+      return baseLayer;
+    }
+    if (externalHidden) {
+      inOutElevated = true;
+      return ltk::wayland::Layer::Overlay;
+    }
+    if (inOutElevated && !slideAnimating) {
+      inOutElevated = false;
+    }
+    return inOutElevated ? ltk::wayland::Layer::Overlay : baseLayer;
   }
 
   const std::string &outputName() const { return outputName_; }
@@ -79,6 +96,7 @@ private:
   bool mustShow() const;
   bool isEffectivelyHidden() const;
   void updateExclusiveZone();
+  void syncExternalLayer(bool allowCommit = true);
   BarPopupAnchor makePopupAnchor(const Rect &widgetRect) const;
   void cancelTrayDrag();
   void commitTrayOrder();
@@ -92,6 +110,9 @@ private:
   ltk::wayland::LayerSurface surface_;
   ltk::SurfaceHost host_;
   ltk::wayland::CursorKind desiredCursor_ = ltk::wayland::CursorKind::Default;
+  ltk::wayland::Layer baseLayer_ = ltk::wayland::Layer::Overlay;
+  ltk::wayland::Layer currentLayer_ = ltk::wayland::Layer::Overlay;
+  bool externalLayerElevated_ = false;
 
   BarLayoutMetrics layout_{};
   bool hovered_ = false;

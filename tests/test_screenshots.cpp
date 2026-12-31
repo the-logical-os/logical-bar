@@ -2965,6 +2965,43 @@ void testFullscreenMaximizeLogic() {
   CHECK(lbar::bar::BarWindow::computeHiddenState(false, true, false, false, false));
   CHECK(!lbar::bar::BarWindow::computeHiddenState(false, true, false, false, true));
 
+  // OVERLAY elevation/restoration with wlr-layer-shell version guard
+  {
+    bool elev = false;
+    CHECK(lbar::bar::BarWindow::computeExternalLayer(
+              ltk::wayland::Layer::Top, true, false, elev, 2) ==
+          ltk::wayland::Layer::Overlay);
+    CHECK(elev);
+    CHECK(lbar::bar::BarWindow::computeExternalLayer(
+              ltk::wayland::Layer::Top, false, true, elev, 2) ==
+          ltk::wayland::Layer::Overlay);
+    CHECK(elev);
+    CHECK(lbar::bar::BarWindow::computeExternalLayer(
+              ltk::wayland::Layer::Top, false, false, elev, 2) ==
+          ltk::wayland::Layer::Top);
+    CHECK(!elev);
+
+    elev = false;
+    CHECK(lbar::bar::BarWindow::computeExternalLayer(
+              ltk::wayland::Layer::Top, true, false, elev, 1) ==
+          ltk::wayland::Layer::Top);
+    CHECK(!elev);
+
+    elev = false;
+    CHECK(lbar::bar::BarWindow::computeExternalLayer(
+              ltk::wayland::Layer::Overlay, true, false, elev, 4) ==
+          ltk::wayland::Layer::Overlay);
+    CHECK(elev);
+    CHECK(lbar::bar::BarWindow::computeExternalLayer(
+              ltk::wayland::Layer::Overlay, false, true, elev, 4) ==
+          ltk::wayland::Layer::Overlay);
+    CHECK(elev);
+    CHECK(lbar::bar::BarWindow::computeExternalLayer(
+              ltk::wayland::Layer::Overlay, false, false, elev, 4) ==
+          ltk::wayland::Layer::Overlay);
+    CHECK(!elev);
+  }
+
   std::cout << "[PASS] testFullscreenMaximizeLogic\n";
 }
 

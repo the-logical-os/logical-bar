@@ -43,6 +43,7 @@ struct GlobalBarState {
   bool mediaControlsOpen = false;
   bool superDown = false;
   bool superShowBar = false;
+  bool externalHidden = false;
   PowerProfileKind powerProfile = PowerProfileKind::Balanced;
   bool hasPowerProfile = false;
 

@@ -1,6 +1,7 @@
 #include <fstream>
 #include "bar/BarPopups.hpp"
 #include "bar/BarState.hpp"
+#include "bar/BarWindow.hpp"
 #include "bar/BarWindowRender.hpp"
 #include "core/Types.hpp"
 #include "media/MediaControls.hpp"
@@ -2952,6 +2953,17 @@ void testFullscreenMaximizeLogic() {
   mons[0].activeWorkspaceId = 1;
   hypr.setSnapshotState(mons, {}, cls, {}, {});
   CHECK(!hypr.monitorHasFullscreen("DP-1"));
+
+  // External hide overrides hover/mustShow, fullscreen, and autoHide orthogonally
+  CHECK(lbar::bar::BarWindow::computeHiddenState(true, false, false, true, false));
+  CHECK(lbar::bar::BarWindow::computeHiddenState(true, false, false, true, true));
+  CHECK(lbar::bar::BarWindow::computeHiddenState(true, true, false, false, true));
+  // Clearing external hide restores exact prior visibility state
+  CHECK(!lbar::bar::BarWindow::computeHiddenState(false, false, false, true, false));
+  CHECK(lbar::bar::BarWindow::computeHiddenState(false, false, true, true, false));
+  CHECK(!lbar::bar::BarWindow::computeHiddenState(false, false, true, true, true));
+  CHECK(lbar::bar::BarWindow::computeHiddenState(false, true, false, false, false));
+  CHECK(!lbar::bar::BarWindow::computeHiddenState(false, true, false, false, true));
 
   std::cout << "[PASS] testFullscreenMaximizeLogic\n";
 }

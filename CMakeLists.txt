@@ -64,6 +64,7 @@ add_library(logical_bar_core STATIC
     src/services/BrightnessService.cpp
     src/services/MprisService.cpp
     src/services/GameModeService.cpp
+    src/services/BarDbusService.cpp
     src/services/BatteryService.cpp
     src/services/NetworkService.cpp
     src/services/BluetoothService.cpp

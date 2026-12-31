@@ -165,6 +165,13 @@ bool BarWindow::mustShow() const {
          svc_.state.overviewOpen || svc_.state.oskOpen;
 }
 
+bool BarWindow::isEffectivelyHidden() const {
+  const auto &cfg = svc_.cfg.config();
+  bool fs = svc_.hyprland.monitorHasFullscreen(outputName_);
+  return computeHiddenState(svc_.state.externalHidden, cfg.autoHideEnable, fs,
+                            cfg.hideWhenFullscreen, mustShow());
+}
+
 void BarWindow::updateExclusiveZone() {
   if (!surface_.isCreated())
     return;
@@ -182,10 +189,11 @@ void BarWindow::updateInputMask(bool allowCommit) {
   const auto &cfg = svc_.cfg.config();
   const auto &ap = svc_.cfg.appearance();
   double barH = ap.sizes.barHeight;
-  double visibleH =
-      std::max(shouldHide() ? static_cast<double>(cfg.autoHideHoverRegionWidth)
-                            : 0.0,
-               barH + barSlide_.value());
+  double hoverFloor =
+      (!svc_.state.externalHidden && shouldHide())
+          ? static_cast<double>(cfg.autoHideHoverRegionWidth)
+          : 0.0;
+  double visibleH = std::max(hoverFloor, barH + barSlide_.value());
   int ih = std::max(1, static_cast<int>(std::ceil(visibleH)));
   int iy = cfg.bottom ? (surface_.height() - ih) : 0;
   if (surface_.setInputRect(0, iy, surface_.width(), ih) && allowCommit &&
@@ -292,7 +300,7 @@ void BarWindow::tick(double nowMs) {
   }
 
   // Slide hide/show
-  bool hidden = shouldHide() && !mustShow();
+  bool hidden = isEffectivelyHidden();
   if (hidden != lastHidden_) {
     lastHidden_ = hidden;
     double target =
@@ -300,7 +308,8 @@ void BarWindow::tick(double nowMs) {
                    (cfg.cornerStyle == 0 ? ap.rounding.screenRounding : 0.0))
                : 0.0;
     barSlide_.animateTo(target, motion::pixelSmooth(), nowMs);
-    updateExclusiveZone();
+    if (!svc_.state.externalHidden)
+      updateExclusiveZone();
     surface_.commit();
     dirty = true;
   }

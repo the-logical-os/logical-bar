@@ -27,6 +27,16 @@ public:
   void requestRedraw();
   void tick(double nowMs);
   uint64_t nextWakeupMs(uint64_t nowMs) const;
+  bool isSlideAnimating() const { return barSlide_.running(); }
+  static bool computeHiddenState(bool externalHidden, bool autoHideEnable,
+                                 bool monitorFullscreen,
+                                 bool hideWhenFullscreen, bool mustShow) {
+    if (externalHidden)
+      return true;
+    bool shouldHide =
+        autoHideEnable || (monitorFullscreen && hideWhenFullscreen);
+    return shouldHide && !mustShow;
+  }
 
   const std::string &outputName() const { return outputName_; }
   wl_surface *wlSurface() const { return surface_.wlSurface(); }
@@ -67,6 +77,7 @@ private:
   void updateInputMask(bool allowCommit = true);
   bool shouldHide() const;
   bool mustShow() const;
+  bool isEffectivelyHidden() const;
   void updateExclusiveZone();
   BarPopupAnchor makePopupAnchor(const Rect &widgetRect) const;
   void cancelTrayDrag();

@@ -6,6 +6,7 @@
 #include <logical-toolkit/Toolkit.hpp>
 #include "media/MediaControls.hpp"
 #include "osd/OnScreenDisplay.hpp"
+#include "services/BarDbusService.hpp"
 #include "services/GameModeService.hpp"
 #include "session/SessionScreen.hpp"
 #include "sidebar_left/SidebarLeft.hpp"
@@ -151,6 +152,21 @@ int main(int argc, char **argv) {
     gameMode.init(&svc.hyprland);
 
     std::vector<std::unique_ptr<lbar::bar::BarWindow>> bars;
+
+    lbar::BarDbusService dbusService;
+    dbusService.onExternalHiddenChanged = [&](bool hidden) {
+      svc.state.externalHidden = hidden;
+      if (hidden) {
+        popups.hideImmediate();
+        osd.hideImmediate();
+      }
+      double nowF = lbar::steadyNowMsF();
+      for (auto &b : bars) {
+        b->tick(nowF);
+        b->requestRedraw();
+      }
+    };
+    dbusService.init();
 
     auto redrawBars = [&]() {
       for (auto &b : bars)
@@ -335,7 +351,7 @@ int main(int argc, char **argv) {
       }
     };
 
-    watches.reserve(13);
+    watches.reserve(14);
     auto addDynamicWatch = [&](std::function<int()> getFd, short events,
                                std::function<void(short)> fn) {
       watches.push_back(DynamicFdWatch{
@@ -359,6 +375,8 @@ int main(int argc, char **argv) {
                     [&](short) { svc.hyprland.processEvents(); });
     addDynamicWatch([&]() { return gameMode.busFd(); }, kInErrHup,
                     [&](short) { gameMode.processBusEvents(); });
+    addDynamicWatch([&]() { return dbusService.busFd(); }, kInErrHup,
+                    [&](short) { dbusService.processBusEvents(); });
     addDynamicWatch([&]() { return svc.cfg.inotifyFd(); }, POLLIN,
                     [&](short r) {
                       if (r & POLLIN)
@@ -417,8 +435,8 @@ int main(int argc, char **argv) {
           mediaControls.tick(now);
           sidebarLeft.tick(nowF);
           sidebarRight.tick(nowF);
-          if (!gameMode.active()) {
-            for (auto &b : bars)
+          for (auto &b : bars) {
+            if (!gameMode.active() || b->isSlideAnimating())
               b->tick(nowF);
           }
           syncAllWatches();
@@ -433,8 +451,8 @@ int main(int argc, char **argv) {
           nextMs = std::min(nextMs, mediaControls.nextWakeupMs(now));
           nextMs = std::min(nextMs, sidebarLeft.nextWakeupMs(now));
           nextMs = std::min(nextMs, sidebarRight.nextWakeupMs(now));
-          if (!gameMode.active()) {
-            for (auto &b : bars)
+          for (auto &b : bars) {
+            if (!gameMode.active() || b->isSlideAnimating())
               nextMs = std::min(nextMs, b->nextWakeupMs(now));
           }
           return nextMs;
@@ -456,6 +474,7 @@ int main(int argc, char **argv) {
     sidebarRight.close();
     bars.clear();
     popups.hideImmediate();
+    dbusService.shutdown();
     gameMode.shutdown(); // restore Hyprland options
     ipc.stop();
     svc.icons.clearCaches();

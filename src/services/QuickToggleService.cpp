@@ -3,6 +3,10 @@
 #include "bar/BarState.hpp"
 #include "core/Types.hpp"
 
+#include <logical-core/IpcServer.hpp>
+#include <logical-core/ProcessRunner.hpp>
+#include <logical-core/ThemeTransition.hpp>
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -740,14 +744,25 @@ void QuickToggleService::triggerMain(const std::string &type,
     svc.brightness.toggleTemperature(next, svc.cfg.config().nightLightColorTemp);
   } else if (type == "darkMode") {
     bool nextDark = !svc.cfg.appearance().m3.darkmode;
-    svc.cfg.mutableAppearance().applyBaselineScheme(nextDark);
-    svc.cfg.recomputeAppearance();
-    if (svc.cfg.onThemeChanged)
-      svc.cfg.onThemeChanged();
+    std::string mode = nextDark ? "dark" : "light";
+    lcore::CursorOrigin origin;
+    lcore::queryHyprlandCursorOrigin(origin);
+    std::string cmd = origin.valid
+                          ? ("mode " + mode + " " +
+                             lcore::serializeCursorOrigin(origin))
+                          : ("mode " + mode);
+    std::string reply;
+    if (!lcore::IpcServer::sendCommand("logical-wallpaper", cmd, &reply, 150) ||
+        reply.rfind("ok", 0) != 0) {
+      if (!lcore::ProcessRunner::spawnDetached(
+              {"logical-wallpaper", "--mode", mode})) {
+        svc.cfg.mutableAppearance().applyBaselineScheme(nextDark);
+        svc.cfg.recomputeAppearance();
+        if (svc.cfg.onThemeChanged)
+          svc.cfg.onThemeChanged();
+      }
+    }
     notify();
-    runner_.spawnDetachedAsync(
-        {configDir() + "/quickshell/ii/scripts/colors/switchwall.sh",
-         "--mode", nextDark ? "dark" : "light", "--noswitch"});
   } else if (type == "cloudflareWarp") {
     const char *sub = extra_.cloudflareWarpActive ? "disconnect" : "connect";
     runner_.spawnDetachedAsync({"warp-cli", sub});

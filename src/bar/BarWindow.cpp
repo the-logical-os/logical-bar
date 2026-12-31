@@ -1,5 +1,7 @@
 #include "bar/BarWindow.hpp"
+#include <logical-core/IpcServer.hpp>
 #include <logical-core/ProcessRunner.hpp>
+#include <logical-core/ThemeTransition.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -1163,14 +1165,24 @@ void BarWindow::handleButton(uint32_t button, bool pressed, double x,
   case BarHitKind::UtilDarkMode:
     if (button == BTN_LEFT) {
       bool nextDark = !svc_.cfg.appearance().m3.darkmode;
-      svc_.cfg.mutableAppearance().applyBaselineScheme(nextDark);
-      svc_.cfg.recomputeAppearance();
-      if (svc_.cfg.onThemeChanged)
-        svc_.cfg.onThemeChanged();
       std::string mode = nextDark ? "dark" : "light";
-      lcore::ProcessRunner::spawnDetached(
-          {configDir() + "/quickshell/ii/scripts/colors/switchwall.sh",
-           "--mode", mode, "--noswitch"});
+      lcore::CursorOrigin origin;
+      lcore::queryHyprlandCursorOrigin(origin);
+      std::string cmd = origin.valid
+                            ? ("mode " + mode + " " +
+                               lcore::serializeCursorOrigin(origin))
+                            : ("mode " + mode);
+      std::string reply;
+      if (!lcore::IpcServer::sendCommand("logical-wallpaper", cmd, &reply, 150) ||
+          reply.rfind("ok", 0) != 0) {
+        if (!lcore::ProcessRunner::spawnDetached(
+                {"logical-wallpaper", "--mode", mode})) {
+          svc_.cfg.mutableAppearance().applyBaselineScheme(nextDark);
+          svc_.cfg.recomputeAppearance();
+          if (svc_.cfg.onThemeChanged)
+            svc_.cfg.onThemeChanged();
+        }
+      }
       surface_.requestFrame();
     }
     break;
